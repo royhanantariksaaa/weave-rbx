@@ -9,7 +9,7 @@
 	`OnEvent`, `OnChange`, `Bind`, and `Ref` sentinels exposed on the public API.
 ]=]
 
-local Symbol = require(script.Parent.Parent.Parent.Symbol)
+local Symbol = require(script.Parent.Symbol)
 local Core = script.Parent
 local Engine = require(Core.Engine)
 local WeaveTypes = require(Core.Parent.Types)

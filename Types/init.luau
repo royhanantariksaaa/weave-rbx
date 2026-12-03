@@ -50,7 +50,7 @@ export type HighlightProps = GuiProps.HighlightProps
 
 export type Scope = Scope.Scope
 
-local Symbol = require(script.Parent.Parent.Symbol)
+local Symbol = require(script.Parent.Core.Symbol)
 
 export type WeaveModule = {
     -- core api

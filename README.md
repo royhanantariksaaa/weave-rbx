@@ -47,10 +47,9 @@ At runtime, the following must be present:
 | Dependency | Path | Purpose |
 |------------|------|---------|
 | [Echo](https://github.com/royhanantariksaaa/echo-rbx) | `ReplicatedStorage.Libraries.Echo` | Fast pure-Luau signal engine |
-| `Symbol` | `ReplicatedStorage.Libraries.Symbol` | Unique keys for internal sentinels |
 | `Tween` | `ReplicatedStorage.Libraries.Tween` | SoA tween scheduler |
 
-`Echo` is its own repo. `Symbol` and `Tween` are leaf single-file utilities.
+`Echo` is its own repo. `Tween` is a leaf single-file utility.
 
 ### As a git submodule
 
@@ -61,7 +60,7 @@ git submodule add https://github.com/royhanantariksaaa/echo-rbx.git src/Shared/L
 git submodule add https://github.com/royhanantariksaaa/weave-rbx.git src/Shared/Libraries/Weave
 ```
 
-Then provide `Symbol` and `Tween` at `ReplicatedStorage.Libraries/<Name>`.
+Then provide `Tween` at `ReplicatedStorage.Libraries.Tween`.
 
 ### Standalone dev
 
