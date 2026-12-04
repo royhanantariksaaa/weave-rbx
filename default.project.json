@@ -5,7 +5,14 @@
     "ReplicatedStorage": {
       "Libraries": {
         "Weave": {
-          "$path": "."
+          "$path": "init.luau",
+          "Components": { "$path": "Components" },
+          "Core": { "$path": "Core" },
+          "Rendering": { "$path": "Rendering" },
+          "Scope": { "$path": "Scope" },
+          "States": { "$path": "States" },
+          "Types": { "$path": "Types" },
+          "Utilities": { "$path": "Utilities" }
         }
       }
     }
