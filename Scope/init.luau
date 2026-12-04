@@ -8,7 +8,7 @@
 	utility hooks onto each new scope.
 ]=]
 
-local Trove = require(script.Parent.Parent.Trove)
+local Trove = require(script.Parent.Core.Trove)
 local Reconciler = require(script.Parent.Core.Reconciler)
 local Elements = require(script.Parent.Core.Elements)
 local Engine = require(script.Parent.Core.Engine)
