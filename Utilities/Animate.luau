@@ -23,7 +23,7 @@ return function(_Scope, _Signal, TweenLib)
 			local easeDir = step.EasingDirection or Enum.EasingDirection.Out
 			local info = TweenInfo.new(duration, easeStyle, easeDir)
 			local thread = task.delay(totalTime + delay, function()
-				table.insert(controllers, TweenLib.Tween(instance, info, goals))
+				table.insert(controllers, TweenLib.to(instance, info, goals))
 			end)
 			table.insert(pendingThreads, thread)
 			totalTime += delay + duration
@@ -31,12 +31,20 @@ return function(_Scope, _Signal, TweenLib)
 		return {
 			Cancel = function()
 				for _, t in ipairs(pendingThreads) do
-					task.cancel(t)
+					pcall(task.cancel, t)
 				end
 				for _, c in ipairs(controllers) do
-					c.Cancel()
+					c.cancel()
 				end
-			end
+			end,
+			cancel = function()
+				for _, t in ipairs(pendingThreads) do
+					pcall(task.cancel, t)
+				end
+				for _, c in ipairs(controllers) do
+					c.cancel()
+				end
+			end,
 		}
 	end
 end

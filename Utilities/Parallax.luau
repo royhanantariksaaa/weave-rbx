@@ -18,6 +18,9 @@ return function(_Scope, _Signal)
 		-- We expect scrollState to be a Value<Vector2> or Value<number>.
 		-- For simplicity, if number, we assume vertical scrolling (Y).
 
+		local lastScrollX: number? = nil
+		local lastScrollY: number? = nil
+
 		local function updateParallax()
 			local scrollVal = type(scrollState) == "function" and scrollState() or scrollState or 0
 			local scrollX = 0
@@ -30,24 +33,21 @@ return function(_Scope, _Signal)
 				scrollY = scrollVal
 			end
 
-			for _, layer in ipairs(layersSpec) do
+			if scrollX == lastScrollX and scrollY == lastScrollY then
+				return
+			end
+			lastScrollX = scrollX
+			lastScrollY = scrollY
+
+			for i = 1, #layersSpec do
+				local layer = layersSpec[i]
 				local inst = layer.instance
 				local speed = layer.speed or 1.0
 				local speedX = layer.speedX or speed
 				local speedY = layer.speedY or speed
 
 				if inst and typeof(inst) == "Instance" and inst:IsA("GuiObject") then
-					-- We apply it via Position offset.
-					-- Note: user must handle the base positioning, we just subtract scroll.
-					-- Actually, modifying raw Position might fight with other constraints.
-					-- A better Weave-way is to return derived UDim2 states, but if the user passed raw instances, we just mutate them natively.
-					
-					-- Standard parallax assumes the base setup is at 0,0 and we offset negative scroll.
-					-- If the user wants to preserve base UI size/pos, using an overarching container is standard.
-					inst.Position = UDim2.fromOffset(
-						-scrollX * speedX,
-						-scrollY * speedY
-					)
+					inst.Position = UDim2.fromOffset(-scrollX * speedX, -scrollY * speedY)
 				end
 			end
 		end

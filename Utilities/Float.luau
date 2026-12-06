@@ -23,26 +23,41 @@ return function(_Scope, _Signal)
 		local getVis, setVis = self.value(false)
 
 		local getFloatRef, setFloatRef = self.ref()
+		local lastX: number? = nil
+		local lastY: number? = nil
+		local lastVis = false
 
 		local function updatePosition()
 			local anchor = type(anchorState) == "function" and anchorState() or anchorState
 			if not anchor or typeof(anchor) ~= "Instance" or not anchor:IsA("GuiObject") then
-				setVis(false)
+				if lastVis then
+					lastVis = false
+					setVis(false)
+				end
 				return
 			end
 
 			local floatInst = getFloatRef()
 			if not floatInst or typeof(floatInst) ~= "Instance" or not floatInst:IsA("GuiObject") then
-				setVis(false)
+				if lastVis then
+					lastVis = false
+					setVis(false)
+				end
 				return
 			end
 
 			if not anchor:IsDescendantOf(game) or not floatInst:IsDescendantOf(game) then
-				setVis(false)
+				if lastVis then
+					lastVis = false
+					setVis(false)
+				end
 				return
 			end
 
-			setVis(true)
+			if not lastVis then
+				lastVis = true
+				setVis(true)
+			end
 
 			local absPos = anchor.AbsolutePosition
 			local absSize = anchor.AbsoluteSize
@@ -81,7 +96,11 @@ return function(_Scope, _Signal)
 				end
 			end
 
-			setPos(UDim2.fromOffset(x, y))
+			if x ~= lastX or y ~= lastY then
+				lastX = x
+				lastY = y
+				setPos(UDim2.fromOffset(x, y))
+			end
 		end
 
 		self._trove:Add(RunService.RenderStepped:Connect(updatePosition))
