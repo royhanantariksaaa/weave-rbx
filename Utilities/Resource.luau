@@ -30,6 +30,27 @@ return function(_Scope, _Signal, _Value, _Computed)
 		local errorVal, setError = self.value(nil)
 		local status, setStatus = self.value("idle")
 		local activeThread = nil
+		local activeFetchKey = nil
+		local dedupConn = nil
+
+		local function cancelActiveFetch()
+			if dedupConn then
+				dedupConn:disconnect()
+				dedupConn = nil
+			end
+			if activeThread then
+				local t = activeThread
+				local fk = activeFetchKey
+				activeThread = nil
+				activeFetchKey = nil
+				pcall(task.cancel, t)
+				if fk ~= nil and fetchSignals[fk] then
+					local sig = fetchSignals[fk]
+					fetchSignals[fk] = nil
+					sig:fire(false, "Cancelled")
+				end
+			end
+		end
 
 		local function doFetch(key)
 			-- Check cache first
@@ -48,16 +69,17 @@ return function(_Scope, _Signal, _Value, _Computed)
 			setStatus("loading")
 			setError(nil)
 
-			-- Cancel previous fetch
-			if activeThread then
-				task.cancel(activeThread)
-				activeThread = nil
-			end
+			-- Cancel previous fetch cleanly
+			cancelActiveFetch()
 
 			-- Request Deduplication
 			if fetchSignals[key] then
 				local conn
 				conn = fetchSignals[key]:connect(function(isSuccess, result)
+					if dedupConn == conn then
+						dedupConn = nil
+					end
+					conn:disconnect()
 					if isSuccess then
 						setData(result)
 						setError(nil)
@@ -66,13 +88,14 @@ return function(_Scope, _Signal, _Value, _Computed)
 						setError(result)
 						setStatus("error")
 					end
-					conn:disconnect()
 				end)
+				dedupConn = conn
 				return
 			end
 
 			-- Primary fetcher
 			fetchSignals[key] = _Signal.new()
+			activeFetchKey = key
 
 			activeThread = task.spawn(function()
 				local attemptCount = 0
@@ -88,6 +111,7 @@ return function(_Scope, _Signal, _Value, _Computed)
 						setError(nil)
 						setStatus("success")
 						activeThread = nil
+						activeFetchKey = nil
 						
 						local sig = fetchSignals[key]
 						fetchSignals[key] = nil
@@ -100,6 +124,7 @@ return function(_Scope, _Signal, _Value, _Computed)
 							setError(result)
 							setStatus("error")
 							activeThread = nil
+							activeFetchKey = nil
 							
 							local sig = fetchSignals[key]
 							fetchSignals[key] = nil
@@ -146,8 +171,12 @@ return function(_Scope, _Signal, _Value, _Computed)
 
 		-- Cleanup
 		self._trove:Add(function()
-			if activeThread then task.cancel(activeThread) end
-			if intervalThread then task.cancel(intervalThread) end
+			cancelActiveFetch()
+			if intervalThread then
+				local it = intervalThread
+				intervalThread = nil
+				pcall(task.cancel, it)
+			end
 		end)
 
 		return {

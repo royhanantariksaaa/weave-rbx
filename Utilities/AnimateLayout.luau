@@ -36,7 +36,7 @@ return function(_Scope, _Signal, TweenLib)
 		-- FLIP: compare old positions and animate the delta
 		local function playFlip(oldPositions)
 			for _, tw in pairs(activeTweens) do
-				tw:Cancel()
+				tw.cancel()
 			end
 			table.clear(activeTweens)
 
@@ -50,7 +50,7 @@ return function(_Scope, _Signal, TweenLib)
 					if delta.Magnitude > 0.5 then
 						local origPos = child.Position
 						child.Position = origPos + UDim2.fromOffset(delta.X, delta.Y)
-						activeTweens[child] = TweenLib.Tween(child, info, { Position = origPos })
+						activeTweens[child] = TweenLib.to(child, info, { Position = origPos })
 					end
 				end
 			end
@@ -88,7 +88,7 @@ return function(_Scope, _Signal, TweenLib)
 
 		-- Cleanup active tweens on destroy
 		self._trove:Add(function()
-			for _, tw in pairs(activeTweens) do tw:Cancel() end
+			for _, tw in pairs(activeTweens) do tw.cancel() end
 		end)
 
 		return { Refresh = scheduleFlip }

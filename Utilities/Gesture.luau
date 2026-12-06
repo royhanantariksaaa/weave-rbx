@@ -32,8 +32,9 @@ return function(_Scope, _Signal)
 		
 		local function cancelLongPress()
 			if _longPressThread then
-				task.cancel(_longPressThread)
+				local t = _longPressThread
 				_longPressThread = nil
+				pcall(task.cancel, t)
 			end
 			setIsLongPressing(false)
 		end
@@ -57,6 +58,7 @@ return function(_Scope, _Signal)
 				cancelLongPress()
 				if longPressDuration > 0 then
 					_longPressThread = task.delay(longPressDuration, function()
+						_longPressThread = nil
 						if _touchId ~= nil then
 							setIsLongPressing(true)
 							setGesturePhase("LongPress")
@@ -110,7 +112,7 @@ return function(_Scope, _Signal)
 			end
 		end))
 		
-		self.OnDestroy(cleanupInput)
+		self._trove:Add(cleanupInput)
 		
 		return {
 			SwipeDirection = getSwipeDirection,
