@@ -25,10 +25,17 @@ Tween.Type = "WeaveTween"
 function Tween.new<T>(targetAccessor, tweenInfo: TweenInfo?): WeaveTypes.Tween<T>
 	local targetId = Engine.resolveId(targetAccessor)
 	local self = setmetatable({
+		_isState = true,
 		_tweenInfo = tweenInfo or TweenInfo.new(),
 		_value = Engine.Values[targetId],
 		_tweenController = nil,
 	}, Tween)
+	self.set = function(val: any)
+		self:Set(val)
+	end
+	self.peek = function()
+		return self._value
+	end
 	AnimationState._init(self, targetAccessor)
 	return self :: any
 end
@@ -50,11 +57,11 @@ end
 ]=]
 function Tween:_doAwake()
 	if self._tweenController then
-		self._tweenController.Cancel()
+		self._tweenController.cancel()
 		self._tweenController = nil
 	end
 	local targetValue = Engine.Values[self._targetStateId]
-	self._tweenController = TweenLib.Tween(self, self._tweenInfo, { _value = targetValue })
+	self._tweenController = TweenLib.to(self, self._tweenInfo, { Value = targetValue })
 end
 
 --[=[
@@ -62,7 +69,7 @@ end
 ]=]
 function Tween:_onBeforeDestroy()
 	if self._tweenController then
-		self._tweenController.Cancel()
+		self._tweenController.cancel()
 		self._tweenController = nil
 	end
 end

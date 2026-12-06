@@ -91,7 +91,23 @@ local function applyProperty(instance, prop, value, trove)
                 binds = {}
                 Engine.Bindings[stateId] = binds
             end
-            table.insert(binds, { instance = instance, prop = prop })
+            local entry = { instance = instance, prop = prop }
+            table.insert(binds, entry)
+            if trove then
+                trove:Add(function()
+                    local list = Engine.Bindings[stateId]
+                    if list then
+                        local idx = table.find(list, entry)
+                        if idx then
+                            local n = #list
+                            if idx ~= n then
+                                list[idx] = list[n]
+                            end
+                            list[n] = nil
+                        end
+                    end
+                end)
+            end
         end
         instance[prop] = getStateValue(value)
     else
