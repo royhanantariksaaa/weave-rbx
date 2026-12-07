@@ -68,7 +68,7 @@ return function(_Scope, _Signal, _Value)
 		end
 
 		if conn then
-			self.OnDestroy(function() conn:Disconnect() end)
+			self._trove:Add(conn)
 		end
 
 		return getState

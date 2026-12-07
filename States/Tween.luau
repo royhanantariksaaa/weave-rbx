@@ -47,8 +47,11 @@ end
 function Tween:Set(val: any)
 	if self._value ~= val then
 		self._value = val
-		Engine.Values[self._id] = val
+		local id = self._id
+		Engine.Values[id] = val
+		Engine.Changed[id] = true
 		self._changed:Fire(val)
+		Engine.flush()
 	end
 end
 

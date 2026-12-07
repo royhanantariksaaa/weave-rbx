@@ -29,8 +29,11 @@ end
 
 return function(_Scope, _Signal, Value)
 	return function(self, interval)
-		local state = Value(0)
-		self._trove:Add(state)
+		local state, setState = Value(0)
+		self._trove:Add(function()
+			local Engine = require(script.Parent.Parent.Core.Engine)
+			Engine.destroy(state)
+		end)
 
 		if not initialisedPool then
 			initialisedPool = true
@@ -39,6 +42,7 @@ return function(_Scope, _Signal, Value)
 
 		local timerData = {
 			state = state,
+			setState = setState,
 			interval = interval,
 			elapsed = 0,
 		}

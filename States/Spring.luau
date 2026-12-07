@@ -193,8 +193,11 @@ local function springUpdate(pool, dt)
 			local newValue = recompose(buf, spring._kind)
 			if newValue ~= spring._value then
 				spring._value = newValue
-				Engine.Values[spring._id] = newValue
+				local id = spring._id
+				Engine.Values[id] = newValue
+				Engine.Changed[id] = true
 				spring._changed:Fire(newValue)
+				Engine.flush()
 			end
 		end
 	end

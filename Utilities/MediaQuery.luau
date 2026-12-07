@@ -38,7 +38,7 @@ return function(_Scope, _Signal, _Value)
 				setBp(newBp)
 			end
 		end)
-		self.OnDestroy(function() conn:Disconnect() end)
+		self._trove:Add(conn)
 
 		return getBp
 	end

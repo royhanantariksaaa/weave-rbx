@@ -44,6 +44,7 @@ Engine.Bindings     = {} :: { [number]: { { instance: Instance, prop: string } }
 Engine.StateTypes   = {} :: { [number]: string }
 
 Engine.Dependencies = {} :: { [number]: { number } }
+Engine.ReverseDeps  = {} :: { [number]: { number } }
 Engine.Computeds    = {} :: { [number]: (...any) -> any }
 Engine.ComputedOpts = {} :: { [number]: { equals: ((any, any) -> boolean)? }? }
 Engine.Initialized  = {} :: { [number]: boolean }
@@ -141,6 +142,12 @@ local function trackDependency(sourceId: number)
         end
         if not table.find(deps, observerId) then
             table.insert(deps, observerId)
+            local rev = Engine.ReverseDeps[observerId]
+            if not rev then
+                rev = {}
+                Engine.ReverseDeps[observerId] = rev
+            end
+            table.insert(rev, sourceId)
         end
     end
 end
@@ -303,10 +310,12 @@ function Engine.derived(callback: () -> any, options: { equals: ((any, any) -> b
             Engine.Values[id] = newValue
             Engine.Overrides[id] = true
             Engine.Initialized[id] = true
+            Engine.Changed[id] = true
             local signal = Engine.Signals[id]
             if signal then
                 signal:Fire(newValue)
             end
+            Engine.flush()
         end
     end
     return getter, setter
@@ -330,10 +339,12 @@ function Engine.reducer(reducerFn: (any, any) -> any, initialState: any): ((() -
         local newValue = reducerFn(Engine.Values[id], action)
         if Engine.Values[id] ~= newValue then
             Engine.Values[id] = newValue
+            Engine.Changed[id] = true
             local signal = Engine.Signals[id]
             if signal then
                 signal:Fire(newValue)
             end
+            Engine.flush()
         end
     end
     return getter, dispatch
@@ -357,10 +368,12 @@ function Engine.async(asyncFn: () -> any): () -> any
         else
             Engine.Values[id] = { Status = "Rejected", Value = nil, Error = result }
         end
+        Engine.Changed[id] = true
         local signal = Engine.Signals[id]
         if signal then
             signal:Fire(Engine.Values[id])
         end
+        Engine.flush()
     end)
     
     return Engine.createReadAccessor(id)
@@ -415,45 +428,52 @@ end
 
 -- ━━ 8. Reactive Flush Loop ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
---[=[
-	Flushes pending computed updates.
-]=]
-function Engine.flush()
-    local function evaluateDependentComputeds(id: number)
-        local dependents = Engine.Dependencies[id]
-        if dependents then
-            for _, depId in dependents do
-                if Engine.Computeds[depId] then
-                    local oldVal = Engine.Values[depId]
-                    if Engine.StateTypes[depId] == "Derived" then
-                        Engine.Overrides[depId] = false
-                    end
-                    Engine.Pending[depId] = true
-                    Engine._flushComputed(depId)
-                    if oldVal ~= Engine.Values[depId] then
-                        evaluateDependentComputeds(depId)
-                    end
+local flushScratch: { number } = {}
+
+local function evaluateDependentComputeds(id: number)
+    local dependents = Engine.Dependencies[id]
+    if dependents then
+        for i = 1, #dependents do
+            local depId = dependents[i]
+            if Engine.Computeds[depId] then
+                local oldVal = Engine.Values[depId]
+                if Engine.StateTypes[depId] == "Derived" then
+                    Engine.Overrides[depId] = false
+                end
+                Engine.Pending[depId] = true
+                Engine._flushComputed(depId)
+                if oldVal ~= Engine.Values[depId] then
+                    evaluateDependentComputeds(depId)
                 end
             end
         end
     end
-    
-    local currentlyChanged = {}
+end
+
+--[=[
+	Flushes pending computed updates and UI property bindings (0 allocations).
+]=]
+function Engine.flush()
+    local changedCount = 0
     for k, v in pairs(Engine.Changed) do
-        currentlyChanged[k] = v
-    end
-    for stateId, isChanged in pairs(currentlyChanged) do
-        if isChanged then
-            evaluateDependentComputeds(stateId)
+        if v then
+            changedCount += 1
+            flushScratch[changedCount] = k
         end
     end
-    
+    for i = 1, changedCount do
+        local stateId = flushScratch[i]
+        flushScratch[i] = nil :: any
+        evaluateDependentComputeds(stateId)
+    end
+
     for stateId, isChanged in pairs(Engine.Changed) do
         if isChanged then
             local val = Engine.Values[stateId]
             local bindings = Engine.Bindings[stateId]
             if bindings then
-                for _, bind in bindings do
+                for i = 1, #bindings do
+                    local bind = bindings[i]
                     (bind.instance :: any)[bind.prop] = val
                 end
             end
@@ -474,7 +494,7 @@ function Engine.destroy(accessorOrId: any)
     
     local thread = Engine.Threads[id]
     if thread then
-        task.cancel(thread)
+        pcall(task.cancel, thread)
         Engine.Threads[id] = nil
     end
     local signal = Engine.Signals[id]
@@ -496,13 +516,25 @@ function Engine.destroy(accessorOrId: any)
     Engine.Overrides[id] = nil
     Engine.Reducers[id] = nil
     
-    for sourceId, deps in pairs(Engine.Dependencies) do
-        local idx = table.find(deps, id)
-        if idx then
-            table.remove(deps, idx)
+    -- O(own deps) cleanup via ReverseDeps instead of scanning all live states
+    local rev = Engine.ReverseDeps[id]
+    if rev then
+        for i = 1, #rev do
+            local deps = Engine.Dependencies[rev[i]]
+            if deps then
+                local idx = table.find(deps, id)
+                if idx then
+                    local n = #deps
+                    if idx ~= n then
+                        deps[idx] = deps[n]
+                    end
+                    deps[n] = nil
+                end
+            end
         end
+        Engine.ReverseDeps[id] = nil
     end
-    
+
     table.insert(freeIds, id)
 end
 

@@ -25,7 +25,7 @@ return function(_Scope, _Signal, _Value)
 				setState((...))  -- first arg
 			end
 		end)
-		self.OnDestroy(function() conn:Disconnect() end)
+		self._trove:Add(conn)
 		
 		return getState
 	end
