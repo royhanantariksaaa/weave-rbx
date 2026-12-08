@@ -452,6 +452,7 @@ end
 
 local flushScratch: { number } = {}
 local depScratch: { number } = {}
+local flushedInPass: { [number]: boolean } = {}
 local depTop = 0
 local isFlushing = false
 local batchDepth = 0
@@ -488,7 +489,8 @@ local function evaluateDependentComputeds(id: number)
     for i = base + 1, base + count do
         local depId = depScratch[i]
         depScratch[i] = nil :: any
-        if Engine.Computeds[depId] then
+        if not flushedInPass[depId] and Engine.Computeds[depId] then
+            flushedInPass[depId] = true
             local oldVal = Engine.Values[depId]
             if Engine.StateTypes[depId] == "Derived" then
                 Engine.Overrides[depId] = false
@@ -516,6 +518,7 @@ function Engine.flush()
         local passes = 0
         while next(Engine.Changed) ~= nil and passes < 32 do
             passes += 1
+            table.clear(flushedInPass)
             local changedCount = 0
             for k, v in pairs(Engine.Changed) do
                 if v then
