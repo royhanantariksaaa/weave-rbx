@@ -22,8 +22,12 @@ return function(Scope, _Signal)
 		childScope:Provide(context._id, value)
 
 		Engine.pushScope(childScope)
-		local result = builderFunc(childScope)
+		local ok, result = pcall(builderFunc, childScope)
 		Engine.popScope()
+		if not ok then
+			childScope._trove:Destroy()
+			error(result, 0)
+		end
 
 		return result
 	end

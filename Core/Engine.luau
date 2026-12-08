@@ -452,7 +452,7 @@ end
 
 local flushScratch: { number } = {}
 local depScratch: { number } = {}
-local flushedInPass: { [number]: boolean } = {}
+local markedInPass: { [number]: boolean } = {}
 local depTop = 0
 local isFlushing = false
 local batchDepth = 0
@@ -471,42 +471,30 @@ function Engine.endBatch()
     end
 end
 
-local function evaluateDependentComputeds(id: number)
+-- Mark all transitive dependent Computeds Pending first (glitch-free diamond resolution:
+-- when C evaluates and reads B, Engine.get(B) sees Pending[B] == true and flushes B first).
+local function markDependentsPending(id: number)
     local dependents = Engine.Dependencies[id]
     if not dependents then
         return
     end
-    local count = #dependents
-    if count == 0 then
-        return
-    end
-    -- Snapshot dependents onto zero-alloc scratch stack because _flushComputed prunes/re-adds ReverseDeps
-    local base = depTop
-    for i = 1, count do
-        depTop += 1
-        depScratch[depTop] = dependents[i]
-    end
-    for i = base + 1, base + count do
-        local depId = depScratch[i]
-        depScratch[i] = nil :: any
-        if not flushedInPass[depId] and Engine.Computeds[depId] then
-            flushedInPass[depId] = true
-            local oldVal = Engine.Values[depId]
+    for i = 1, #dependents do
+        local depId = dependents[i]
+        if not markedInPass[depId] and Engine.Computeds[depId] then
+            markedInPass[depId] = true
             if Engine.StateTypes[depId] == "Derived" then
                 Engine.Overrides[depId] = false
             end
             Engine.Pending[depId] = true
-            Engine._flushComputed(depId)
-            if oldVal ~= Engine.Values[depId] then
-                evaluateDependentComputeds(depId)
-            end
+            depTop += 1
+            depScratch[depTop] = depId
+            markDependentsPending(depId)
         end
     end
-    depTop = base
 end
 
 --[=[
-	Flushes pending computed updates and UI property bindings (re-entrancy safe, 0 allocations).
+	Flushes pending computed updates and UI property bindings (glitch-free diamonds, re-entrancy safe).
 ]=]
 function Engine.flush()
     if isFlushing or batchDepth > 0 then
@@ -518,7 +506,9 @@ function Engine.flush()
         local passes = 0
         while next(Engine.Changed) ~= nil and passes < 32 do
             passes += 1
-            table.clear(flushedInPass)
+            table.clear(markedInPass)
+            depTop = 0
+
             local changedCount = 0
             for k, v in pairs(Engine.Changed) do
                 if v then
@@ -529,8 +519,18 @@ function Engine.flush()
             for i = 1, changedCount do
                 local stateId = flushScratch[i]
                 flushScratch[i] = nil :: any
-                evaluateDependentComputeds(stateId)
+                markDependentsPending(stateId)
             end
+
+            local totalDeps = depTop
+            for i = 1, totalDeps do
+                local depId = depScratch[i]
+                depScratch[i] = nil :: any
+                if Engine.Pending[depId] and Engine.Computeds[depId] then
+                    Engine._flushComputed(depId)
+                end
+            end
+            depTop = 0
 
             for stateId, isChanged in pairs(Engine.Changed) do
                 if isChanged then
@@ -551,6 +551,11 @@ function Engine.flush()
 
     isFlushing = false
     if not ok then
+        depTop = 0
+        table.clear(depScratch)
+        table.clear(flushScratch)
+        table.clear(markedInPass)
+        table.clear(Engine.Changed)
         error(err, 0)
     end
 end

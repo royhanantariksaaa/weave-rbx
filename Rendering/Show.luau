@@ -12,11 +12,15 @@
 ]=]
 
 
+local Shared = require(script.Parent._shared)
+
 return function(_Scope, _Signal)
 	return function(self, conditionState, builderFunc)
-		return self.Switch(conditionState, {
+		local boolState = self.Computed(function()
+			return not not Shared.resolveStateValue(conditionState)
+		end)
+		return self.Switch(boolState, {
 			[true] = builderFunc,
-			-- false and nil will evaluate to no-ops automatically in Switch
 		})
 	end
 end

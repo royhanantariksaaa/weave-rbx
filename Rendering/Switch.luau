@@ -12,12 +12,13 @@
 ]=]
 
 local Shared = require(script.Parent._shared)
+local UNSET = newproxy(false)
 
 return function(Scope, Signal)
 	return function(self, state, cases)
 		local nodeDef = Shared.createNodeDef(Signal, self._trove)
 
-		local prevValue = nil
+		local prevValue: any = UNSET
 
 		local function update()
 			local value = Shared.resolveStateValue(state)

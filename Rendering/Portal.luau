@@ -16,30 +16,36 @@ return function(Scope, _Signal, Reconciler)
 	return function(self, props)
 		local targetState = props.Target
 		local children = props[Reconciler.Children] or props.Children
+		if not children then
+			for i = 1, #props do
+				if not children then
+					children = {}
+				end
+				table.insert(children, props[i])
+			end
+		end
 
-		local currentTrove = nil
+		local portalScope = Scope.new(self)
+		local container = Instance.new("Folder")
+		container.Name = "WeavePortal"
+		portalScope._trove:Add(container)
+		if children then
+			Reconciler.Reconcile(container, { [Reconciler.Children] = children }, portalScope._trove)
+		end
 
 		local function updateTarget()
-			if currentTrove then
-				currentTrove:Destroy()
-				currentTrove = nil
-			end
 			local targetInstance = Shared.resolveStateValue(targetState)
-			if targetInstance and children then
-				local childScope = Scope.new(self)
-				currentTrove = childScope._trove
-				local container = Instance.new("Folder")
-				container.Name = "WeavePortal"
-				container.Parent = targetInstance
-				childScope._trove:Add(container)
-				Reconciler.Reconcile(container, { [Reconciler.Children] = children }, childScope._trove)
+			if container.Parent ~= targetInstance then
+				pcall(function()
+					container.Parent = targetInstance
+				end)
 			end
 		end
 
 		self.effect(updateTarget)
 
 		self._trove:Add(function()
-			if currentTrove then currentTrove:Destroy() end
+			portalScope._trove:Destroy()
 		end)
 
 		return {} -- Safely ignored by the reconciler

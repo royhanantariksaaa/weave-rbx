@@ -16,24 +16,29 @@ local timerPool = nil
 local initialisedPool = false
 
 local function onTimerUpdate(pool, dt)
-	for i = pool.count, 1, -1 do
-		local t = pool.list[i]
-		t.elapsed += dt
-		if t.elapsed >= t.interval then
-			local increments = math.floor(t.elapsed / t.interval)
-			t.elapsed -= increments * t.interval
-			t.setState(t.state() + increments)
+	local i = pool.count
+	while i >= 1 do
+		if i > pool.count then
+			i = pool.count
+			if i < 1 then break end
 		end
+		local t = pool.list[i]
+		if t ~= nil then
+			t.elapsed += dt
+			if t.elapsed >= t.interval then
+				local increments = math.floor(t.elapsed / t.interval)
+				t.elapsed -= increments * t.interval
+				t.setState(t.state:Peek() + increments)
+			end
+		end
+		i -= 1
 	end
 end
 
-return function(_Scope, _Signal, Value)
+return function(_Scope, _Signal, _Value)
 	return function(self, interval)
-		local state, setState = Value(0)
-		self._trove:Add(function()
-			local Engine = require(script.Parent.Parent.Core.Engine)
-			Engine.destroy(state)
-		end)
+		assert(type(interval) == "number" and interval > 0 and interval == interval, "Weave.Timer: interval must be a positive number")
+		local state, setState = self.value(0)
 
 		if not initialisedPool then
 			initialisedPool = true

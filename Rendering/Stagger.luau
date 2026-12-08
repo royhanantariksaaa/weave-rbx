@@ -23,9 +23,10 @@ return function(Scope, Signal)
 			local alpha, setAlpha = childScope.value(0)
 			local inst = renderFn(childScope, item, index, alpha)
 
-			task.delay(index * delay, function()
+			local delayThread = task.delay(index * delay, function()
 				setAlpha(1)
 			end)
+			childScope._trove:Add(delayThread)
 
 			return inst
 		end)

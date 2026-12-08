@@ -14,6 +14,7 @@
 ]=]
 
 local Shared = require(script.Parent._shared)
+local Engine = require(script.Parent.Parent.Core.Engine)
 local Helpers = require(script.Parent.Parent.Core.Helpers)
 local WeaveTypes = require(script.Parent.Parent.Types)
 
@@ -70,7 +71,13 @@ return function(Scope, Signal)
 			if not presDef._troveMap[key] then
 				-- New item
 				local childScope = Scope.new(self)
-				local inst = renderFunc(childScope, key, index)
+				Engine.pushScope(childScope)
+				local ok, inst = pcall(renderFunc, childScope, key, index)
+				Engine.popScope()
+				if not ok then
+					childScope._trove:Destroy()
+					error(inst, 0)
+				end
 				presDef._instanceMap[key] = inst
 				presDef._troveMap[key] = childScope._trove
 			end
@@ -108,7 +115,7 @@ return function(Scope, Signal)
 		end
 
 		local function update()
-			local currentItems = type(sourceState) == "function" and sourceState() or sourceState
+			local currentItems = Shared.resolveStateValue(sourceState)
 			if type(currentItems) ~= "table" then currentItems = {} end
 			
 			-- Track what's currently active to find what was removed

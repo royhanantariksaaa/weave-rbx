@@ -73,10 +73,18 @@ function Scope.new(parentScope: any?)
 		end
 
 		local id = Engine.resolveId(getter)
-		if id then
-			self._trove:Add(function()
+		local destroyed = false
+		local function destroyOnce()
+			if destroyed then
+				return
+			end
+			destroyed = true
+			if id then
 				Engine.destroy(id)
-			end)
+			end
+		end
+		if id then
+			self._trove:Add(destroyOnce)
 		end
 
 		local state = {
@@ -154,9 +162,7 @@ function Scope.new(parentScope: any?)
 			Destroys the object and releases resources.
 		]=]
 		function state:Destroy()
-			if id then
-				Engine.destroy(id)
-			end
+			destroyOnce()
 		end
 
 		return setmetatable(state, {
@@ -296,7 +302,7 @@ function Scope.new(parentScope: any?)
 		if typeof(instance) ~= "Instance" then
 			error("Weave: Hydrate expects Instance")
 		end
-		self._trove:Add(instance)
+		-- Do not add the pre-existing host instance to _trove; only clean up hydrated bindings/children
 		Reconciler.Reconcile(instance, type(props) == "table" and props or {}, self._trove)
 		return instance
 	end

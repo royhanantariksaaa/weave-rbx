@@ -20,6 +20,9 @@ local Engine = require(script.Parent.Parent.Core.Engine)
 
 local Tween = setmetatable({}, { __index = AnimationState })
 Tween.__index = Tween
+Tween.__call = function(self)
+	return self:Get()
+end
 Tween.Type = "WeaveTween"
 
 function Tween.new<T>(targetAccessor, tweenInfo: TweenInfo?): WeaveTypes.Tween<T>
@@ -45,12 +48,17 @@ end
 	@param val Value passed to the Set operation.
 ]=]
 function Tween:Set(val: any)
+	local id = self._id
+	if id == nil then
+		return
+	end
 	if self._value ~= val then
 		self._value = val
-		local id = self._id
 		Engine.Values[id] = val
 		Engine.Changed[id] = true
-		self._changed:Fire(val)
+		if self._changed then
+			self._changed:Fire(val)
+		end
 		Engine.flush()
 	end
 end

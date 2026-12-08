@@ -37,24 +37,30 @@ local OnEvent, OnEventNames = createSymbolCache("WeaveOnEvent:")
 local OnChange, OnChangeNames = createSymbolCache("WeaveOnChange:")
 local Bind, BindNames = createSymbolCache("WeaveBind:")
 
--- Detect if a value is a reactive state (getter closure or animation wrapper)
+-- Detect if a value is a reactive state (getter closure, wrapped state, or AnimationState).
+-- IMPORTANT: never match raw numbers (props like BackgroundTransparency = 1) or plain Ref tables!
 local function isReactiveState(value: any): boolean
-    if Engine.resolveId(value) ~= nil then
-        return true
+    local ty = type(value)
+    if ty == "function" then
+        return Engine.AccessorToId[value] ~= nil
     end
-    if type(value) == "table" then
-        if value._WeaveNodeType == WeaveTypes.NodeType.State then
+    if ty == "table" then
+        if value._WeaveNodeType == WeaveTypes.NodeType.State or value._isWeaveState == true then
             return true
         end
-        if value._isWeaveState or type(value.Get) == "function" then
+        local id = value._id
+        if type(id) == "number" and Engine.StateTypes[id] ~= nil then
             return true
         end
     end
     return false
 end
 
--- Get the entity ID from a reactive value
+-- Get the entity ID from a reactive value (never accepts raw numbers)
 local function getStateId(value: any): number?
+    if type(value) == "number" then
+        return nil
+    end
     return Engine.resolveId(value)
 end
 
@@ -127,8 +133,8 @@ local function applyChildren(instance, children, trove)
             local signal = getStateSignal(child)
             if signal then
                 trove:Add(signal:Connect(function(newInstance)
-                    if typeof(currentInstance) == "Instance" then
-                        currentInstance.Parent = nil
+                    if typeof(currentInstance) == "Instance" and currentInstance.Parent ~= nil then
+                        pcall(function() currentInstance.Parent = nil end)
                     end
                     if typeof(newInstance) == "Instance" then
                         newInstance.Parent = instance
@@ -144,16 +150,17 @@ local function applyChildren(instance, children, trove)
                 local currentInstances = {}
                 local function hydrate(newInstances)
                     for _, inst in ipairs(currentInstances) do
-                        if not table.find(newInstances, inst) then
-                            inst.Parent = nil
+                        if not table.find(newInstances, inst) and inst.Parent ~= nil then
+                            pcall(function() inst.Parent = nil end)
                         end
                     end
                     for _, inst in ipairs(newInstances) do
-                        if inst.Parent ~= instance then
+                        if typeof(inst) == "Instance" and inst.Parent ~= instance then
                             inst.Parent = instance
                         end
                     end
-                    currentInstances = newInstances
+                    -- Clone so double-buffered _tempInstances swaps cannot alias currentInstances
+                    currentInstances = table.clone(newInstances)
                 end
                 hydrate(child._instances)
                 trove:Add(child._changed:Connect(function(newInstances)
@@ -187,6 +194,19 @@ local function applyPaddingValues(instance, props, key, isScale, trove)
 end
 
 local function Reconcile(instance, props, trove)
+    -- Merge Style BEFORE shorthands/Children so styles can declare Radius, Spacing, scale, offset
+    if props.Style and type(props.Style) == "string" then
+        local styleDef = Style.GetStyle(props.Style)
+        if styleDef then
+            for k, v in pairs(styleDef) do
+                if props[k] == nil then
+                    props[k] = v
+                end
+            end
+        end
+        props.Style = nil
+    end
+
     local explicitChildren = props[ChildrenSymbol]
     if explicitChildren then
         props[ChildrenSymbol] = nil
@@ -216,18 +236,6 @@ local function Reconcile(instance, props, trove)
             applyProperty(instance, "Padding", props.Spacing, trove)
         end
         props.Spacing = nil
-    end
-
-    if props.Style and type(props.Style) == "string" then
-        local styleDef = Style.GetStyle(props.Style)
-        if styleDef then
-            for k, v in pairs(styleDef) do
-                if props[k] == nil then
-                    props[k] = v
-                end
-            end
-        end
-        props.Style = nil
     end
 
     for key, value in pairs(props) do
@@ -282,9 +290,23 @@ local function Reconcile(instance, props, trove)
                             local id = getStateId(value)
                             if id then
                                 Engine.set(id, instance)
+                                if trove then
+                                    trove:Add(function()
+                                        if Engine.StateTypes[id] ~= nil and Engine.Values[id] == instance then
+                                            Engine.set(id, nil)
+                                        end
+                                    end)
+                                end
                             end
                         elseif type(value) == "table" and value.Set then
                             value:Set(instance)
+                            if trove then
+                                trove:Add(function()
+                                    if value:Get() == instance then
+                                        value:Set(nil)
+                                    end
+                                end)
+                            end
                         end
                     end
                 end

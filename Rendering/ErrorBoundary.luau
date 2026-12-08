@@ -18,12 +18,9 @@ return function(Scope, _Signal)
 	return function(self, builderFunc, fallbackFunc)
 		local childScope = Scope.new(self)
 		
-		local success, result = pcall(function()
-			Engine.pushScope(childScope)
-			local res = builderFunc(childScope)
-			Engine.popScope()
-			return res
-		end)
+		Engine.pushScope(childScope)
+		local success, result = pcall(builderFunc, childScope)
+		Engine.popScope()
 
 		if not success then
 			warn("Weave ErrorBoundary caught an error: " .. tostring(result))
@@ -31,12 +28,9 @@ return function(Scope, _Signal)
 
 			if fallbackFunc then
 				childScope = Scope.new(self)
-				local fallbackSuccess, fallbackResult = pcall(function()
-					Engine.pushScope(childScope)
-					local res = fallbackFunc(childScope, result)
-					Engine.popScope()
-					return res
-				end)
+				Engine.pushScope(childScope)
+				local fallbackSuccess, fallbackResult = pcall(fallbackFunc, childScope, result)
+				Engine.popScope()
 				result = fallbackSuccess and fallbackResult or nil
 			else
 				result = nil
