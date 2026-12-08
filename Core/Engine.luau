@@ -528,10 +528,10 @@ local function runFlushLoop()
                 local val = Engine.Values[stateId]
                 local bindings = Engine.Bindings[stateId]
                 if bindings then
-                    for i = 1, #bindings do
-                        local bind = bindings[i]
-                        local inst: any = bind.instance
-                        inst[bind.prop] = val
+                    -- Flat stride-2 array: [inst1, prop1, inst2, prop2, ...] (0 binding struct tables)
+                    for i = 1, #bindings, 2 do
+                        local inst: any = bindings[i]
+                        inst[bindings[i + 1]] = val
                     end
                 end
                 Engine.Changed[stateId] = nil

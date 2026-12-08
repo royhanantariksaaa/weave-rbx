@@ -1,3 +1,4 @@
+--!native
 --!optimize 2
 --[=[
 	@within Weave
@@ -163,6 +164,32 @@ end
 	@param isArray Whether the collection is array-like.
 	@param renderFunc Callback that renders each collection item.
 ]=]
+local function processCollectionItem(nodeDef, Scope, parentScope, renderFunc, newTroveMap, newInstanceMap, newInstances, instanceCount: number, key: any, val: any): number
+	if nodeDef._troveMap[key] then
+		-- Reuse existing entry
+		newInstanceMap[key] = nodeDef._instanceMap[key]
+		newTroveMap[key] = nodeDef._troveMap[key]
+		nodeDef._troveMap[key] = nil -- mark consumed
+	else
+		local childScope = Scope.new(parentScope)
+		Engine.pushScope(childScope)
+		local ok, inst = pcall(renderFunc, childScope, key, val)
+		Engine.popScope()
+		if not ok then
+			childScope._trove:Destroy()
+			error(inst, 0)
+		end
+		newInstanceMap[key] = inst
+		newTroveMap[key] = childScope._trove
+	end
+	local resolvedInst = newInstanceMap[key]
+	if resolvedInst ~= nil then
+		instanceCount += 1
+		newInstances[instanceCount] = resolvedInst
+	end
+	return instanceCount
+end
+
 function Shared.reconcileCollection(nodeDef, Scope, parentScope, mapOrArray, isArray, renderFunc)
 	local newTroveMap = nodeDef._tempTroveMap
 	local newInstanceMap = nodeDef._tempInstanceMap
@@ -173,38 +200,13 @@ function Shared.reconcileCollection(nodeDef, Scope, parentScope, mapOrArray, isA
 
 	local instanceCount = 0
 
-	local function processItem(key, val)
-		if nodeDef._troveMap[key] then
-			-- Reuse existing entry
-			newInstanceMap[key] = nodeDef._instanceMap[key]
-			newTroveMap[key] = nodeDef._troveMap[key]
-			nodeDef._troveMap[key] = nil -- mark consumed
-		else
-			local childScope = Scope.new(parentScope)
-			Engine.pushScope(childScope)
-			local ok, inst = pcall(renderFunc, childScope, key, val)
-			Engine.popScope()
-			if not ok then
-				childScope._trove:Destroy()
-				error(inst, 0)
-			end
-			newInstanceMap[key] = inst
-			newTroveMap[key] = childScope._trove
-		end
-		local resolvedInst = newInstanceMap[key]
-		if resolvedInst ~= nil then
-			instanceCount += 1
-			newInstances[instanceCount] = resolvedInst
-		end
-	end
-
 	if isArray then
-		for index, val in ipairs(mapOrArray) do
-			processItem(val, index) -- Key is the value for array reuse
+		for index = 1, #mapOrArray do
+			instanceCount = processCollectionItem(nodeDef, Scope, parentScope, renderFunc, newTroveMap, newInstanceMap, newInstances, instanceCount, mapOrArray[index], index)
 		end
 	else
-		for key, val in pairs(mapOrArray) do
-			processItem(key, val) -- Key is the key for map reuse
+		for key, val in mapOrArray do
+			instanceCount = processCollectionItem(nodeDef, Scope, parentScope, renderFunc, newTroveMap, newInstanceMap, newInstances, instanceCount, key, val)
 		end
 	end
 

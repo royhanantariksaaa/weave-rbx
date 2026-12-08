@@ -88,6 +88,10 @@ local function getStateSignal(value: any): any?
     return nil
 end
 
+local function readProp(inst: any, key: string): any
+    return inst[key]
+end
+
 local function applyProperty(instance, prop, value, trove)
     if isReactiveState(value) then
         local stateId = getStateId(value)
@@ -97,19 +101,25 @@ local function applyProperty(instance, prop, value, trove)
                 binds = {}
                 Engine.Bindings[stateId] = binds
             end
-            local entry = { instance = instance, prop = prop }
-            table.insert(binds, entry)
+            -- Flat stride-2 [inst, prop] (0 binding struct table allocations)
+            local n = #binds
+            binds[n + 1] = instance
+            binds[n + 2] = prop
             if trove then
                 trove:Add(function()
                     local list = Engine.Bindings[stateId]
                     if list then
-                        local idx = table.find(list, entry)
-                        if idx then
-                            local n = #list
-                            if idx ~= n then
-                                list[idx] = list[n]
+                        local len = #list
+                        for i = 1, len, 2 do
+                            if list[i] == instance and list[i + 1] == prop then
+                                if i ~= len - 1 then
+                                    list[i] = list[len - 1]
+                                    list[i + 1] = list[len]
+                                end
+                                list[len - 1] = nil
+                                list[len] = nil
+                                break
                             end
-                            list[n] = nil
                         end
                     end
                 end)
@@ -250,7 +260,7 @@ local function Reconcile(instance, props, trove)
                     trove:Add(instance:GetPropertyChangedSignal(propName):Connect(value))
                 else
                     local eventName = string.sub(key, 3)
-                    local success, ev = pcall(function() return instance[eventName] end)
+                    local success, ev = pcall(readProp, instance, eventName)
                     if success and typeof(ev) == "RBXScriptSignal" then
                         trove:Add(ev:Connect(value))
                     else

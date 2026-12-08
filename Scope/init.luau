@@ -1,3 +1,4 @@
+--!native
 --!optimize 2
 --[=[
 	@within Weave
@@ -42,6 +43,58 @@ local function unwrapState(value: any)
 	return value
 end
 
+-- Shared prototype for all Scope-wrapped states (0 per-state method closures, 0 per-state metatables)
+local StateProto = {}
+StateProto.__index = StateProto
+
+function StateProto:Get()
+	return self._getter()
+end
+
+function StateProto:Peek()
+	local id = self._id
+	return if id then Engine.peek(id) else self._getter()
+end
+
+function StateProto:Set(value: any)
+	local setter = self._setter
+	if setter then
+		setter(value)
+	end
+end
+
+function StateProto:Update(updater: (any) -> any)
+	local setter = self._setter
+	if setter then
+		setter(updater(self._getter()))
+	end
+end
+
+function StateProto:Map(transformer: (any) -> any)
+	return self._wrapFn(Mixins.Map(self._getter, transformer), nil, "Computed")
+end
+
+function StateProto:Throttle(seconds: number)
+	return self._wrapFn(Mixins.Throttle(self._getter, seconds), nil, "Computed")
+end
+
+function StateProto:Debounce(seconds: number)
+	return self._wrapFn(Mixins.Debounce(self._getter, seconds), nil, "Computed")
+end
+
+function StateProto:Destroy()
+	if self._destroyed then
+		return
+	end
+	self._destroyed = true
+	local id = self._id
+	if id then
+		Engine.destroy(id)
+	end
+end
+
+StateProto.__call = StateProto.Get
+
 --[=[
 	Creates a new instance of the module object.
 	@param parentScope Parent scope object.
@@ -61,115 +114,29 @@ function Scope.new(parentScope: any?)
 		return ...
 	end
 
-	local function makeUse()
-		return function(value: any)
-			return unwrapState(value)
-		end
-	end
-
 	local function wrapState(getter: any, setter: any?, stateType: string)
 		if type(getter) ~= "function" then
 			return getter
 		end
 
 		local id = Engine.resolveId(getter)
-		local destroyed = false
-		local function destroyOnce()
-			if destroyed then
-				return
-			end
-			destroyed = true
-			if id then
-				Engine.destroy(id)
-			end
-		end
-		if id then
-			self._trove:Add(destroyOnce)
-		end
-
-		local state = {
+		local state = setmetatable({
 			_id = id,
 			_getter = getter,
 			_setter = setter,
 			_changed = id and Engine.Signals[id] or nil,
 			_isWeaveState = true,
+			_destroyed = false,
+			_wrapFn = wrapState,
 			Type = stateType,
-		}
+		}, StateProto)
 
-		--[=[
-			Reads the current value.
-			@return any
-		]=]
-		function state:Get()
-			return getter()
+		if id then
+			-- Trove natively calls state:Destroy() on tables (0 cleanup closure allocations!)
+			self._trove:Add(state)
 		end
 
-		--[=[
-			Reads without dependency tracking.
-			@return any
-		]=]
-		function state:Peek()
-			return id and Engine.peek(id) or getter()
-		end
-
-		--[=[
-			Writes a new value.
-			@param value Value used by this API.
-		]=]
-		function state:Set(value: any)
-			if setter then
-				setter(value)
-			end
-		end
-
-		--[=[
-			Updates the current value from a callback.
-			@param updater Callback that receives the current value.
-		]=]
-		function state:Update(updater: (any) -> any)
-			if setter then
-				setter(updater(getter()))
-			end
-		end
-
-		--[=[
-			Creates derived mapped state.
-			@param transformer Value passed to this API.
-			@return any
-		]=]
-		function state:Map(transformer: (any) -> any)
-			return wrapState(Mixins.Map(getter, transformer), nil, "Computed")
-		end
-
-		--[=[
-			Handles the Throttle operation for state.
-			@param seconds Value passed to the Throttle operation.
-		]=]
-		function state:Throttle(seconds: number)
-			return wrapState(Mixins.Throttle(getter, seconds), nil, "Computed")
-		end
-
-		--[=[
-			Debounces state changes.
-			@param seconds Debounce duration in seconds.
-			@return any
-		]=]
-		function state:Debounce(seconds: number)
-			return wrapState(Mixins.Debounce(getter, seconds), nil, "Computed")
-		end
-
-		--[=[
-			Destroys the object and releases resources.
-		]=]
-		function state:Destroy()
-			destroyOnce()
-		end
-
-		return setmetatable(state, {
-			__call = function()
-				return getter()
-			end,
-		})
+		return state
 	end
 
 	local function createValueFactory(constructor, stateType: string)
@@ -186,7 +153,7 @@ function Scope.new(parentScope: any?)
 			local adaptedCallback = callback
 			if type(callback) == "function" then
 				adaptedCallback = function()
-					return callback(makeUse())
+					return callback(unwrapState)
 				end
 			end
 			local getter = constructor(adaptedCallback, a, b, c)

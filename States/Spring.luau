@@ -132,6 +132,7 @@ local initialisedPool = false
 local function springUpdate(pool, dt)
 	dt = math.min(dt, 0.1)
 	Debug.Track("SpringUpdates")
+	local anyDirty = false
 	for i = pool.count, 1, -1 do
 		local spring = pool.list[i]
 		if not spring._isAwake then
@@ -196,10 +197,13 @@ local function springUpdate(pool, dt)
 				local id = spring._id
 				Engine.Values[id] = newValue
 				Engine.Changed[id] = true
+				anyDirty = true
 				spring._changed:Fire(newValue)
-				Engine.flush()
 			end
 		end
+	end
+	if anyDirty then
+		Engine.flush()
 	end
 end
 

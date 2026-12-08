@@ -138,7 +138,7 @@ function Mixins._createDelayed(accessor, seconds: number, isDebounce: boolean)
 				conn = nil
 			end
 			if data.isPending and data._poolIndex then
-				timeDelayedPool:Remove(data._poolIndex)
+				timeDelayedPool:RemoveItem(data, "_poolIndex")
 				data.isPending = false
 				data._poolIndex = nil
 			end
