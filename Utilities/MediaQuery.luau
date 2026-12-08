@@ -10,7 +10,7 @@
 	@return () -> string -- getter for the active breakpoint name
 ]=]
 
-local Camera = game:GetService("Workspace").CurrentCamera
+local Workspace = game:GetService("Workspace")
 
 return function(_Scope, _Signal, _Value)
 	return function(self, breakpoints)
@@ -22,6 +22,9 @@ return function(_Scope, _Signal, _Value)
 		table.sort(sorted, function(a, b) return a.threshold > b.threshold end)
 
 		local function resolve(width)
+			if #sorted == 0 then
+				return ""
+			end
 			for _, bp in ipairs(sorted) do
 				if width >= bp.threshold then
 					return bp.name
@@ -30,15 +33,42 @@ return function(_Scope, _Signal, _Value)
 			return sorted[#sorted].name -- smallest breakpoint fallback
 		end
 
-		local getBp, setBp = self.value(resolve(Camera.ViewportSize.X))
+		local cam = Workspace.CurrentCamera
+		local initialWidth = if cam then cam.ViewportSize.X else 0
+		local getBp, setBp = self.value(resolve(initialWidth))
 
-		local conn = Camera:GetPropertyChangedSignal("ViewportSize"):Connect(function()
-			local newBp = resolve(Camera.ViewportSize.X)
-			if newBp ~= getBp() then
-				setBp(newBp)
+		local viewportConn: RBXScriptConnection? = nil
+		local function bindCamera(camera: Camera?)
+			if viewportConn then
+				viewportConn:Disconnect()
+				viewportConn = nil
+			end
+			if camera then
+				local newBp = resolve(camera.ViewportSize.X)
+				if newBp ~= getBp() then
+					setBp(newBp)
+				end
+				viewportConn = camera:GetPropertyChangedSignal("ViewportSize"):Connect(function()
+					local bp = resolve(camera.ViewportSize.X)
+					if bp ~= getBp() then
+						setBp(bp)
+					end
+				end)
+			end
+		end
+
+		bindCamera(cam)
+		local camConn = Workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
+			bindCamera(Workspace.CurrentCamera)
+		end)
+
+		self._trove:Add(function()
+			camConn:Disconnect()
+			if viewportConn then
+				viewportConn:Disconnect()
+				viewportConn = nil
 			end
 		end)
-		self._trove:Add(conn)
 
 		return getBp
 	end

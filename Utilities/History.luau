@@ -13,6 +13,20 @@
 
 local Engine = require(script.Parent.Parent.Core.Engine)
 
+local function readState(v: any): any
+	local id = Engine.resolveId(v)
+	if id then
+		return Engine.get(id)
+	end
+	if type(v) == "function" then
+		return v()
+	end
+	if type(v) == "table" and type(v.Get) == "function" then
+		return v:Get()
+	end
+	return v
+end
+
 return function(_Scope, _Signal, _Value, _Computed)
 	return function(self, state, options)
 		local maxDepth = (options and options.maxDepth) or 50
@@ -24,9 +38,9 @@ return function(_Scope, _Signal, _Value, _Computed)
 		local suppressRecord = false
 
 		-- Track changes
-		local lastVal = type(state) == "function" and state() or state
+		local lastVal = readState(state)
 		self.effect(function()
-			local newVal = type(state) == "function" and state() or state
+			local newVal = readState(state)
 			if suppressRecord then return end
 			if newVal == lastVal then return end
 			
@@ -45,7 +59,7 @@ return function(_Scope, _Signal, _Value, _Computed)
 		local function applyHistory(sourceStack, targetStack)
 			if #sourceStack == 0 then return end
 			local val = table.remove(sourceStack)
-			local current = type(state) == "function" and state() or state
+			local current = readState(state)
 			table.insert(targetStack, current)
 			
 			suppressRecord = true

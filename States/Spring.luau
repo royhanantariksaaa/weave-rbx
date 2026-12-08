@@ -229,8 +229,21 @@ end
 	Handles the _onTargetChanged operation for Spring.
 ]=]
 function Spring:_onTargetChanged()
+	local target = Engine.Values[self._targetStateId]
+	local targetKind, targetCount = kindAndCountOf(target)
+	if targetKind ~= self._kind then
+		self._kind = targetKind
+		self._channelCount = targetCount
+		self._buf = allocSpringBuffer(targetKind, targetCount, target)
+		self._value = target
+		Engine.Values[self._id] = target
+		Engine.Changed[self._id] = true
+		Engine.flush()
+		self._changed:Fire(target)
+		return
+	end
 	local tgtBase = self._channelCount * 16
-	writeChannels(self._buf, tgtBase, self._kind, Engine.Values[self._targetStateId])
+	writeChannels(self._buf, tgtBase, self._kind, target)
 end
 
 --[=[
@@ -246,6 +259,8 @@ function Spring:_doAwake()
 		self._buf = allocSpringBuffer(targetKind, targetCount, target)
 		self._value = target
 		Engine.Values[self._id] = target
+		Engine.Changed[self._id] = true
+		Engine.flush()
 		self._changed:Fire(target)
 		return
 	end

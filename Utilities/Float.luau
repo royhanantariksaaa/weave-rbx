@@ -12,6 +12,21 @@
 ]=]
 
 local RunService = game:GetService("RunService")
+local Engine = require(script.Parent.Parent.Core.Engine)
+
+local function readMaybeState(v: any): any
+	local id = Engine.resolveId(v)
+	if id then
+		return Engine.peek(id)
+	end
+	if type(v) == "function" then
+		return v()
+	end
+	if type(v) == "table" and type(v.Get) == "function" then
+		return v:Get()
+	end
+	return v
+end
 
 return function(_Scope, _Signal)
 	return function(self, anchorState, options)
@@ -22,13 +37,13 @@ return function(_Scope, _Signal)
 		local getPos, setPos = self.value(UDim2.new())
 		local getVis, setVis = self.value(false)
 
-		local getFloatRef, setFloatRef = self.ref()
+		local floatRef = self.Ref()
 		local lastX: number? = nil
 		local lastY: number? = nil
 		local lastVis = false
 
 		local function updatePosition()
-			local anchor = type(anchorState) == "function" and anchorState() or anchorState
+			local anchor = readMaybeState(anchorState)
 			if not anchor or typeof(anchor) ~= "Instance" or not anchor:IsA("GuiObject") then
 				if lastVis then
 					lastVis = false
@@ -37,7 +52,7 @@ return function(_Scope, _Signal)
 				return
 			end
 
-			local floatInst = getFloatRef()
+			local floatInst = floatRef:Get()
 			if not floatInst or typeof(floatInst) ~= "Instance" or not floatInst:IsA("GuiObject") then
 				if lastVis then
 					lastVis = false
@@ -108,7 +123,9 @@ return function(_Scope, _Signal)
 		return {
 			Position = getPos,
 			Visible = getVis,
-			FloatRef = setFloatRef,
+			FloatRef = function(inst)
+				floatRef:Set(inst)
+			end,
 		}
 	end
 end

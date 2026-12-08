@@ -168,28 +168,29 @@ function Scope.new(parentScope: any?)
 
 	local function createValueFactory(constructor, stateType: string)
 		return function(...)
-			local getter, setter = constructor(...)
+			local getter, setter = constructor(stripScopeArg(...))
 			local state = wrapState(getter, setter, stateType)
 			return state, setter
 		end
 	end
 
 	local function createReadFactory(constructor, stateType: string)
-		return function(callback, ...)
+		return function(...)
+			local callback, a, b, c = stripScopeArg(...)
 			local adaptedCallback = callback
 			if type(callback) == "function" then
 				adaptedCallback = function()
 					return callback(makeUse())
 				end
 			end
-			local getter = constructor(adaptedCallback, ...)
+			local getter = constructor(adaptedCallback, a, b, c)
 			return wrapState(getter, nil, stateType)
 		end
 	end
 
 	local function createObjectFactory(constructor)
 		return function(...)
-			local obj = constructor(...)
+			local obj = constructor(stripScopeArg(...))
 			self._trove:Add(obj)
 			return obj
 		end
@@ -215,7 +216,8 @@ function Scope.new(parentScope: any?)
 		Handles the effect operation for self.
 		@param callback Callback invoked by this API.
 	]=]
-	self.effect = function(callback)
+	self.effect = function(...)
+		local callback = stripScopeArg(...)
 		return self.computed(function(use)
 			callback(use)
 			return nil
@@ -242,7 +244,8 @@ function Scope.new(parentScope: any?)
 		Registers a scope cleanup callback.
 		@param callback Callback invoked by this API.
 	]=]
-	self.onCleanup = function(callback)
+	self.onCleanup = function(...)
+		local callback = stripScopeArg(...)
 		self._trove:Add(callback)
 	end
 

@@ -12,17 +12,32 @@
 ]=]
 
 local RunService = game:GetService("RunService")
+local Engine = require(script.Parent.Parent.Core.Engine)
+
+local function readMaybeState(v: any): any
+	local id = Engine.resolveId(v)
+	if id then
+		return Engine.peek(id)
+	end
+	if type(v) == "function" then
+		return v()
+	end
+	if type(v) == "table" and type(v.Get) == "function" then
+		return v:Get()
+	end
+	return v
+end
 
 return function(_Scope, _Signal)
 	return function(self, scrollState, layersSpec)
-		-- We expect scrollState to be a Value<Vector2> or Value<number>.
+		-- We expect scrollState to be a Value<Vector2>, Value<number>, Spring, or Tween.
 		-- For simplicity, if number, we assume vertical scrolling (Y).
 
 		local lastScrollX: number? = nil
 		local lastScrollY: number? = nil
 
 		local function updateParallax()
-			local scrollVal = type(scrollState) == "function" and scrollState() or scrollState or 0
+			local scrollVal = readMaybeState(scrollState) or 0
 			local scrollX = 0
 			local scrollY = 0
 

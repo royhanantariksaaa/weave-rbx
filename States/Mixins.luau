@@ -90,6 +90,7 @@ function Mixins._createDelayed(accessor, seconds: number, isDebounce: boolean)
 	ensurePool()
 	local sourceId = Engine.resolveId(accessor)
 	local holderGetter, holderSetter = Engine.value(Engine.peek(accessor))
+	local holderId = Engine.resolveId(holderGetter)
 
 	local data = {
 		setHolder = holderSetter,
@@ -98,11 +99,16 @@ function Mixins._createDelayed(accessor, seconds: number, isDebounce: boolean)
 		pendingValue = nil,
 		isDebounce = isDebounce,
 		isPending = false,
+		destroyed = false,
 	}
 
 	local sourceSignal = Engine.Signals[sourceId]
+	local conn = nil
 	if sourceSignal then
-		sourceSignal:Connect(function(val)
+		conn = sourceSignal:Connect(function(val)
+			if data.destroyed then
+				return
+			end
 			local now = os.clock()
 			data.pendingValue = val
 			if isDebounce then
@@ -122,6 +128,21 @@ function Mixins._createDelayed(accessor, seconds: number, isDebounce: boolean)
 				end
 			end
 		end)
+	end
+
+	if holderId then
+		Engine.Cleanups[holderId] = function()
+			data.destroyed = true
+			if conn then
+				conn:Disconnect()
+				conn = nil
+			end
+			if data.isPending and data._poolIndex then
+				timeDelayedPool:Remove(data._poolIndex)
+				data.isPending = false
+				data._poolIndex = nil
+			end
+		end
 	end
 
 	return holderGetter

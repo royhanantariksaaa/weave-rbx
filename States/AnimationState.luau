@@ -100,9 +100,10 @@ function AnimationState._init(self, targetAccessor)
 	self._targetStateId = targetId
 	
 	self._changed = Signal.new()
-	
+
 	Engine.Values[self._id] = Engine.peek(targetAccessor)
 	Engine.StateTypes[self._id] = "Animation"
+	Engine.Signals[self._id] = self._changed
 	
 	local targetSignal = Engine.Signals[targetId]
 	if targetSignal then
@@ -127,6 +128,8 @@ function AnimationState:Awake()
 	if not Helpers.SUPPORTED_ANIMATABLE_TYPES[valueType] then
 		self._value = targetValue
 		Engine.Values[self._id] = targetValue
+		Engine.Changed[self._id] = true
+		Engine.flush()
 		self._changed:Fire(targetValue)
 		return
 	end
@@ -145,19 +148,23 @@ function AnimationState:Destroy()
 	self:_onBeforeDestroy()
 	if self._targetListener then
 		self._targetListener:Disconnect()
+		self._targetListener = nil
 	end
-	if self._changed then
-		self._changed:Destroy()
+	if self._id then
+		Engine.destroy(self._id)
+		self._id = nil
 	end
-	Engine.Values[self._id] = nil
-	Engine.StateTypes[self._id] = nil
+	self._changed = nil
 end
 
 --[=[
-	Reads the current value.
+	Reads the current value (with reactive dependency tracking).
 	@return any
 ]=]
 function AnimationState:Get()
+	if self._id then
+		return Engine.get(self._id)
+	end
 	return self._value
 end
 

@@ -60,12 +60,14 @@ return function(_Scope, _Signal, TweenLib)
 
 		-- Debounce: batch all changes in a frame into one FLIP
 		local flipPending = false
+		local destroyed = false
 		local function scheduleFlip()
-			if flipPending then return end
+			if flipPending or destroyed then return end
 			local oldPositions = lastSnapshot
 			flipPending = true
 			task.defer(function()
 				flipPending = false
+				if destroyed then return end
 				playFlip(oldPositions)
 			end)
 		end
@@ -73,22 +75,44 @@ return function(_Scope, _Signal, TweenLib)
 		-- Initialize snapshot
 		lastSnapshot = snapshot()
 
-		-- Track layout-triggering changes
-		self._trove:Add(container.ChildAdded:Connect(scheduleFlip))
-		self._trove:Add(container.ChildRemoved:Connect(scheduleFlip))
-
-		-- Track LayoutOrder changes on existing + future children
+		-- Track LayoutOrder changes per child and disconnect on ChildRemoved to avoid leaks
+		local childConns: { [Instance]: RBXScriptConnection } = {}
 		local function trackChild(child)
-			if child:IsA("GuiObject") then
-				self._trove:Add(child:GetPropertyChangedSignal("LayoutOrder"):Connect(scheduleFlip))
+			if child:IsA("GuiObject") and childConns[child] == nil then
+				childConns[child] = child:GetPropertyChangedSignal("LayoutOrder"):Connect(scheduleFlip)
 			end
 		end
-		for _, child in container:GetChildren() do trackChild(child) end
-		self._trove:Add(container.ChildAdded:Connect(trackChild))
+		local function untrackChild(child)
+			local c = childConns[child]
+			if c then
+				c:Disconnect()
+				childConns[child] = nil
+			end
+			if activeTweens[child] then
+				activeTweens[child].cancel()
+				activeTweens[child] = nil
+			end
+		end
 
-		-- Cleanup active tweens on destroy
+		-- Track layout-triggering changes
+		self._trove:Add(container.ChildAdded:Connect(function(child)
+			trackChild(child)
+			scheduleFlip()
+		end))
+		self._trove:Add(container.ChildRemoved:Connect(function(child)
+			untrackChild(child)
+			scheduleFlip()
+		end))
+
+		for _, child in container:GetChildren() do trackChild(child) end
+
+		-- Cleanup active tweens & child connections on destroy
 		self._trove:Add(function()
+			destroyed = true
+			for _, c in pairs(childConns) do c:Disconnect() end
+			table.clear(childConns)
 			for _, tw in pairs(activeTweens) do tw.cancel() end
+			table.clear(activeTweens)
 		end)
 
 		return { Refresh = scheduleFlip }

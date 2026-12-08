@@ -395,10 +395,32 @@ function Engine._flushComputed(id: number)
     
     local callback = Engine.Computeds[id]
     local oldVal = Engine.Values[id]
-    
+
+    -- Prune stale reverse dependencies before re-evaluating conditional branches
+    local rev = Engine.ReverseDeps[id]
+    if rev then
+        for i = 1, #rev do
+            local deps = Engine.Dependencies[rev[i]]
+            if deps then
+                local idx = table.find(deps, id)
+                if idx then
+                    local n = #deps
+                    if idx ~= n then
+                        deps[idx] = deps[n]
+                    end
+                    deps[n] = nil
+                end
+            end
+        end
+        table.clear(rev)
+    end
+
     Engine.pushObserver(id)
-    local newVal = callback()
+    local ok, newVal = pcall(callback)
     Engine.popObserver()
+    if not ok then
+        error(newVal, 0)
+    end
     
     local isChanged = false
     if not Engine.Initialized[id] then
@@ -429,6 +451,8 @@ end
 -- ━━ 8. Reactive Flush Loop ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 local flushScratch: { number } = {}
+local isFlushing = false
+Engine.Cleanups = {} :: { [number]: () -> () }
 
 local function evaluateDependentComputeds(id: number)
     local dependents = Engine.Dependencies[id]
@@ -451,34 +475,50 @@ local function evaluateDependentComputeds(id: number)
 end
 
 --[=[
-	Flushes pending computed updates and UI property bindings (0 allocations).
+	Flushes pending computed updates and UI property bindings (re-entrancy safe, 0 allocations).
 ]=]
 function Engine.flush()
-    local changedCount = 0
-    for k, v in pairs(Engine.Changed) do
-        if v then
-            changedCount += 1
-            flushScratch[changedCount] = k
-        end
+    if isFlushing then
+        return
     end
-    for i = 1, changedCount do
-        local stateId = flushScratch[i]
-        flushScratch[i] = nil :: any
-        evaluateDependentComputeds(stateId)
-    end
+    isFlushing = true
 
-    for stateId, isChanged in pairs(Engine.Changed) do
-        if isChanged then
-            local val = Engine.Values[stateId]
-            local bindings = Engine.Bindings[stateId]
-            if bindings then
-                for i = 1, #bindings do
-                    local bind = bindings[i]
-                    (bind.instance :: any)[bind.prop] = val
+    local ok, err = pcall(function()
+        local passes = 0
+        while next(Engine.Changed) ~= nil and passes < 32 do
+            passes += 1
+            local changedCount = 0
+            for k, v in pairs(Engine.Changed) do
+                if v then
+                    changedCount += 1
+                    flushScratch[changedCount] = k
                 end
             end
-            Engine.Changed[stateId] = nil
+            for i = 1, changedCount do
+                local stateId = flushScratch[i]
+                flushScratch[i] = nil :: any
+                evaluateDependentComputeds(stateId)
+            end
+
+            for stateId, isChanged in pairs(Engine.Changed) do
+                if isChanged then
+                    local val = Engine.Values[stateId]
+                    local bindings = Engine.Bindings[stateId]
+                    if bindings then
+                        for i = 1, #bindings do
+                            local bind = bindings[i]
+                            (bind.instance :: any)[bind.prop] = val
+                        end
+                    end
+                    Engine.Changed[stateId] = nil
+                end
+            end
         end
+    end)
+
+    isFlushing = false
+    if not ok then
+        error(err, 0)
     end
 end
 
@@ -490,7 +530,18 @@ end
 ]=]
 function Engine.destroy(accessorOrId: any)
     local id = Engine.resolveId(accessorOrId)
-    if not id then return end
+    if not id or Engine.StateTypes[id] == nil then
+        return
+    end
+    if type(accessorOrId) ~= "number" then
+        Engine.AccessorToId[accessorOrId] = nil
+    end
+
+    local cleanup = Engine.Cleanups[id]
+    if cleanup then
+        Engine.Cleanups[id] = nil
+        pcall(cleanup)
+    end
     
     local thread = Engine.Threads[id]
     if thread then

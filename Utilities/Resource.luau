@@ -16,8 +16,10 @@
 local Engine = require(script.Parent.Parent.Core.Engine)
 
 return function(_Scope, _Signal, _Value, _Computed)
-	-- Shared cross-scope cache: { [cacheKey] = { data, timestamp } }
+	-- Shared cross-scope bounded cache: { [cacheKey] = { data, timestamp } }
+	local MAX_CACHE_ENTRIES = 256
 	local globalCache = {}
+	local globalCacheSize = 0
 	-- Request deduplication: { [cacheKey] = Signal }
 	local fetchSignals = {}
 
@@ -48,6 +50,7 @@ return function(_Scope, _Signal, _Value, _Computed)
 					local sig = fetchSignals[fk]
 					fetchSignals[fk] = nil
 					sig:fire(false, "Cancelled")
+					sig:destroy()
 				end
 			end
 		end
@@ -106,7 +109,23 @@ return function(_Scope, _Signal, _Value, _Computed)
 					local success, result = pcall(fetcherFn, key)
 
 					if success then
-						globalCache[key] = { data = result, timestamp = os.clock() }
+						local now = os.clock()
+						if globalCache[key] == nil then
+							if globalCacheSize >= MAX_CACHE_ENTRIES then
+								for k, v in pairs(globalCache) do
+									if (now - v.timestamp) >= staleTime then
+										globalCache[k] = nil
+										globalCacheSize -= 1
+									end
+								end
+								if globalCacheSize >= MAX_CACHE_ENTRIES then
+									table.clear(globalCache)
+									globalCacheSize = 0
+								end
+							end
+							globalCacheSize += 1
+						end
+						globalCache[key] = { data = result, timestamp = now }
 						setData(result)
 						setError(nil)
 						setStatus("success")
@@ -115,7 +134,10 @@ return function(_Scope, _Signal, _Value, _Computed)
 						
 						local sig = fetchSignals[key]
 						fetchSignals[key] = nil
-						if sig then sig:fire(true, result) end
+						if sig then
+							sig:fire(true, result)
+							sig:destroy()
+						end
 						return
 					else
 						if attemptCount < maxAttempts then
@@ -128,7 +150,10 @@ return function(_Scope, _Signal, _Value, _Computed)
 							
 							local sig = fetchSignals[key]
 							fetchSignals[key] = nil
-							if sig then sig:fire(false, result) end
+							if sig then
+								sig:fire(false, result)
+								sig:destroy()
+							end
 						end
 					end
 				end

@@ -60,7 +60,7 @@ return function(_Scope, _Signal, _Value, _Computed)
 			local lastResult = selectorFn(Engine.peek(getState) or getState())
 
 			return self.computed(function()
-				local fullState = type(getState) == "function" and getState() or getState
+				local fullState = getState()
 				local result = selectorFn(fullState)
 
 				if eq(result, lastResult) then
