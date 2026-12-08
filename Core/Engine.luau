@@ -507,7 +507,8 @@ function Engine.flush()
                     if bindings then
                         for i = 1, #bindings do
                             local bind = bindings[i]
-                            (bind.instance :: any)[bind.prop] = val
+                            local inst: any = bind.instance
+                            inst[bind.prop] = val
                         end
                     end
                     Engine.Changed[stateId] = nil
