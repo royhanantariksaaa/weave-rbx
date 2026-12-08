@@ -136,7 +136,8 @@ local function detachInstance(inst: Instance)
 end
 
 local function applyChildren(instance, children, trove)
-    for _, child in ipairs(children) do
+    for ci = 1, #children do
+        local child = children[ci]
         if typeof(child) == "Instance" then
             child.Parent = instance
         elseif isReactiveState(child) then
@@ -163,12 +164,14 @@ local function applyChildren(instance, children, trove)
             elseif nodeType == WeaveTypes.NodeType.Rendering then
                 local currentInstances = {}
                 local function hydrate(newInstances)
-                    for _, inst in ipairs(currentInstances) do
+                    for i = 1, #currentInstances do
+                        local inst = currentInstances[i]
                         if not table.find(newInstances, inst) and inst.Parent ~= nil then
                             pcall(detachInstance, inst)
                         end
                     end
-                    for _, inst in ipairs(newInstances) do
+                    for i = 1, #newInstances do
+                        local inst = newInstances[i]
                         if typeof(inst) == "Instance" and inst.Parent ~= instance then
                             inst.Parent = instance
                         end

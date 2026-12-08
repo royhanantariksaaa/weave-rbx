@@ -55,7 +55,7 @@ function Tween:Set(val: any)
 	if self._value ~= val then
 		self._value = val
 		Engine.Values[id] = val
-		Engine.Changed[id] = true
+		Engine.markDirty(id)
 		if self._changed then
 			self._changed:Fire(val)
 		end

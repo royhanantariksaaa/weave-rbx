@@ -217,6 +217,17 @@ function Engine.peek(accessorOrId: any): any
     return nil
 end
 
+local dirtyIds: { number } = table.create(64)
+local dirtyCount = 0
+
+function Engine.markDirty(id: number)
+    if not Engine.Changed[id] then
+        Engine.Changed[id] = true
+        dirtyCount += 1
+        dirtyIds[dirtyCount] = id
+    end
+end
+
 --[=[
 	Writes a new value.
 	@param id Internal state id.
@@ -230,7 +241,7 @@ function Engine.set(id: number, newValue: any)
     local currentValue = Engine.Values[id]
     if currentValue ~= newValue then
         Engine.Values[id] = newValue
-        Engine.Changed[id] = true
+        Engine.markDirty(id)
         local signal = Engine.Signals[id]
         if signal then
             signal:Fire(newValue)
@@ -310,7 +321,7 @@ function Engine.derived(callback: () -> any, options: { equals: ((any, any) -> b
             Engine.Values[id] = newValue
             Engine.Overrides[id] = true
             Engine.Initialized[id] = true
-            Engine.Changed[id] = true
+            Engine.markDirty(id)
             local signal = Engine.Signals[id]
             if signal then
                 signal:Fire(newValue)
@@ -339,7 +350,7 @@ function Engine.reducer(reducerFn: (any, any) -> any, initialState: any): ((() -
         local newValue = reducerFn(Engine.Values[id], action)
         if Engine.Values[id] ~= newValue then
             Engine.Values[id] = newValue
-            Engine.Changed[id] = true
+            Engine.markDirty(id)
             local signal = Engine.Signals[id]
             if signal then
                 signal:Fire(newValue)
@@ -368,7 +379,7 @@ function Engine.async(asyncFn: () -> any): () -> any
         else
             Engine.Values[id] = { Status = "Rejected", Value = nil, Error = result }
         end
-        Engine.Changed[id] = true
+        Engine.markDirty(id)
         local signal = Engine.Signals[id]
         if signal then
             signal:Fire(Engine.Values[id])
@@ -438,7 +449,7 @@ function Engine._flushComputed(id: number)
     if isChanged then
         Engine.Values[id] = newVal
         Engine.Initialized[id] = true
-        Engine.Changed[id] = true
+        Engine.markDirty(id)
         local signal = Engine.Signals[id]
         if signal then
             signal:Fire(newVal)
@@ -466,7 +477,7 @@ function Engine.endBatch()
     if batchDepth > 0 then
         batchDepth -= 1
     end
-    if batchDepth == 0 and next(Engine.Changed) ~= nil then
+    if batchDepth == 0 and dirtyCount > 0 then
         Engine.flush()
     end
 end
@@ -495,21 +506,18 @@ end
 
 local function runFlushLoop()
     local passes = 0
-    while next(Engine.Changed) ~= nil and passes < 32 do
+    while dirtyCount > 0 and passes < 32 do
         passes += 1
         table.clear(markedInPass)
         depTop = 0
 
-        local changedCount = 0
-        for k, v in pairs(Engine.Changed) do
-            if v then
-                changedCount += 1
-                flushScratch[changedCount] = k
-            end
-        end
-        for i = 1, changedCount do
-            local stateId = flushScratch[i]
-            flushScratch[i] = nil :: any
+        -- Drain dense dirtyIds array (0 pairs(), 0 next() hash scans)
+        local seedCount = dirtyCount
+        dirtyCount = 0
+        for i = 1, seedCount do
+            local stateId = dirtyIds[i]
+            dirtyIds[i] = nil :: any
+            flushScratch[i] = stateId
             markDependentsPending(stateId)
         end
 
@@ -523,28 +531,67 @@ local function runFlushLoop()
         end
         depTop = 0
 
-        for stateId, isChanged in pairs(Engine.Changed) do
-            if isChanged then
+        -- Apply bindings for seed states
+        for i = 1, seedCount do
+            local stateId = flushScratch[i]
+            flushScratch[i] = nil :: any
+            if Engine.Changed[stateId] then
                 local val = Engine.Values[stateId]
                 local bindings = Engine.Bindings[stateId]
                 if bindings then
-                    -- Flat stride-2 array: [inst1, prop1, inst2, prop2, ...] (0 binding struct tables)
-                    for i = 1, #bindings, 2 do
-                        local inst: any = bindings[i]
-                        inst[bindings[i + 1]] = val
+                    for j = 1, #bindings, 2 do
+                        local inst: any = bindings[j]
+                        inst[bindings[j + 1]] = val
                     end
                 end
                 Engine.Changed[stateId] = nil
+            end
+        end
+
+        -- Apply bindings for any newly dirtied computeds that didn't trigger further downstream deps
+        if dirtyCount > 0 then
+            local extraCount = dirtyCount
+            dirtyCount = 0
+            local hasDownstream = false
+            for i = 1, extraCount do
+                local stateId = dirtyIds[i]
+                dirtyIds[i] = nil :: any
+                if Engine.Changed[stateId] then
+                    local val = Engine.Values[stateId]
+                    local bindings = Engine.Bindings[stateId]
+                    if bindings then
+                        for j = 1, #bindings, 2 do
+                            local inst: any = bindings[j]
+                            inst[bindings[j + 1]] = val
+                        end
+                    end
+                    local deps = Engine.Dependencies[stateId]
+                    if deps and #deps > 0 then
+                        -- Re-queue if this computed/signal-mutated state has downstream dependents not yet flushed
+                        if not markedInPass[stateId] then
+                            dirtyCount += 1
+                            dirtyIds[dirtyCount] = stateId
+                            hasDownstream = true
+                        else
+                            Engine.Changed[stateId] = nil
+                        end
+                    else
+                        Engine.Changed[stateId] = nil
+                    end
+                end
+            end
+            if not hasDownstream then
+                break
             end
         end
     end
 end
 
 --[=[
-	Flushes pending computed updates and UI property bindings (glitch-free diamonds, re-entrancy safe, 0 closures).
+	Flushes pending computed updates and UI property bindings (glitch-free diamonds, 0 pairs/next, 0 closures).
 ]=]
 function Engine.flush()
-    if isFlushing or batchDepth > 0 then
+    if isFlushing or batchDepth > 0 or dirtyCount == 0 then
         return
     end
     isFlushing = true
@@ -554,6 +601,8 @@ function Engine.flush()
     isFlushing = false
     if not ok then
         depTop = 0
+        dirtyCount = 0
+        table.clear(dirtyIds)
         table.clear(depScratch)
         table.clear(flushScratch)
         table.clear(markedInPass)

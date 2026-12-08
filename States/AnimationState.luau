@@ -128,7 +128,7 @@ function AnimationState:Awake()
 	if not Helpers.SUPPORTED_ANIMATABLE_TYPES[valueType] then
 		self._value = targetValue
 		Engine.Values[self._id] = targetValue
-		Engine.Changed[self._id] = true
+		Engine.markDirty(self._id)
 		Engine.flush()
 		self._changed:Fire(targetValue)
 		return

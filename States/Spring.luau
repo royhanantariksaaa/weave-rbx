@@ -196,7 +196,7 @@ local function springUpdate(pool, dt)
 				spring._value = newValue
 				local id = spring._id
 				Engine.Values[id] = newValue
-				Engine.Changed[id] = true
+				Engine.markDirty(id)
 				anyDirty = true
 				spring._changed:Fire(newValue)
 			end
@@ -241,7 +241,7 @@ function Spring:_onTargetChanged()
 		self._buf = allocSpringBuffer(targetKind, targetCount, target)
 		self._value = target
 		Engine.Values[self._id] = target
-		Engine.Changed[self._id] = true
+		Engine.markDirty(self._id)
 		Engine.flush()
 		self._changed:Fire(target)
 		return
@@ -263,7 +263,7 @@ function Spring:_doAwake()
 		self._buf = allocSpringBuffer(targetKind, targetCount, target)
 		self._value = target
 		Engine.Values[self._id] = target
-		Engine.Changed[self._id] = true
+		Engine.markDirty(self._id)
 		Engine.flush()
 		self._changed:Fire(target)
 		return
