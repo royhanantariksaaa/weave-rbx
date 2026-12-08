@@ -451,27 +451,42 @@ end
 -- ━━ 8. Reactive Flush Loop ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 local flushScratch: { number } = {}
+local depScratch: { number } = {}
+local depTop = 0
 local isFlushing = false
 Engine.Cleanups = {} :: { [number]: () -> () }
 
 local function evaluateDependentComputeds(id: number)
     local dependents = Engine.Dependencies[id]
-    if dependents then
-        for i = 1, #dependents do
-            local depId = dependents[i]
-            if Engine.Computeds[depId] then
-                local oldVal = Engine.Values[depId]
-                if Engine.StateTypes[depId] == "Derived" then
-                    Engine.Overrides[depId] = false
-                end
-                Engine.Pending[depId] = true
-                Engine._flushComputed(depId)
-                if oldVal ~= Engine.Values[depId] then
-                    evaluateDependentComputeds(depId)
-                end
+    if not dependents then
+        return
+    end
+    local count = #dependents
+    if count == 0 then
+        return
+    end
+    -- Snapshot dependents onto zero-alloc scratch stack because _flushComputed prunes/re-adds ReverseDeps
+    local base = depTop
+    for i = 1, count do
+        depTop += 1
+        depScratch[depTop] = dependents[i]
+    end
+    for i = base + 1, base + count do
+        local depId = depScratch[i]
+        depScratch[i] = nil :: any
+        if Engine.Computeds[depId] then
+            local oldVal = Engine.Values[depId]
+            if Engine.StateTypes[depId] == "Derived" then
+                Engine.Overrides[depId] = false
+            end
+            Engine.Pending[depId] = true
+            Engine._flushComputed(depId)
+            if oldVal ~= Engine.Values[depId] then
+                evaluateDependentComputeds(depId)
             end
         end
     end
+    depTop = base
 end
 
 --[=[
