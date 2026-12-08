@@ -121,6 +121,10 @@ local function applyProperty(instance, prop, value, trove)
     end
 end
 
+local function detachInstance(inst: Instance)
+    inst.Parent = nil
+end
+
 local function applyChildren(instance, children, trove)
     for _, child in ipairs(children) do
         if typeof(child) == "Instance" then
@@ -134,7 +138,7 @@ local function applyChildren(instance, children, trove)
             if signal then
                 trove:Add(signal:Connect(function(newInstance)
                     if typeof(currentInstance) == "Instance" and currentInstance.Parent ~= nil then
-                        pcall(function() currentInstance.Parent = nil end)
+                        pcall(detachInstance, currentInstance)
                     end
                     if typeof(newInstance) == "Instance" then
                         newInstance.Parent = instance
@@ -151,7 +155,7 @@ local function applyChildren(instance, children, trove)
                 local function hydrate(newInstances)
                     for _, inst in ipairs(currentInstances) do
                         if not table.find(newInstances, inst) and inst.Parent ~= nil then
-                            pcall(function() inst.Parent = nil end)
+                            pcall(detachInstance, inst)
                         end
                     end
                     for _, inst in ipairs(newInstances) do

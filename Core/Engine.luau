@@ -493,8 +493,55 @@ local function markDependentsPending(id: number)
     end
 end
 
+local function runFlushLoop()
+    local passes = 0
+    while next(Engine.Changed) ~= nil and passes < 32 do
+        passes += 1
+        table.clear(markedInPass)
+        depTop = 0
+
+        local changedCount = 0
+        for k, v in pairs(Engine.Changed) do
+            if v then
+                changedCount += 1
+                flushScratch[changedCount] = k
+            end
+        end
+        for i = 1, changedCount do
+            local stateId = flushScratch[i]
+            flushScratch[i] = nil :: any
+            markDependentsPending(stateId)
+        end
+
+        local totalDeps = depTop
+        for i = 1, totalDeps do
+            local depId = depScratch[i]
+            depScratch[i] = nil :: any
+            if Engine.Pending[depId] and Engine.Computeds[depId] then
+                Engine._flushComputed(depId)
+            end
+        end
+        depTop = 0
+
+        for stateId, isChanged in pairs(Engine.Changed) do
+            if isChanged then
+                local val = Engine.Values[stateId]
+                local bindings = Engine.Bindings[stateId]
+                if bindings then
+                    for i = 1, #bindings do
+                        local bind = bindings[i]
+                        local inst: any = bind.instance
+                        inst[bind.prop] = val
+                    end
+                end
+                Engine.Changed[stateId] = nil
+            end
+        end
+    end
+end
+
 --[=[
-	Flushes pending computed updates and UI property bindings (glitch-free diamonds, re-entrancy safe).
+	Flushes pending computed updates and UI property bindings (glitch-free diamonds, re-entrancy safe, 0 closures).
 ]=]
 function Engine.flush()
     if isFlushing or batchDepth > 0 then
@@ -502,52 +549,7 @@ function Engine.flush()
     end
     isFlushing = true
 
-    local ok, err = pcall(function()
-        local passes = 0
-        while next(Engine.Changed) ~= nil and passes < 32 do
-            passes += 1
-            table.clear(markedInPass)
-            depTop = 0
-
-            local changedCount = 0
-            for k, v in pairs(Engine.Changed) do
-                if v then
-                    changedCount += 1
-                    flushScratch[changedCount] = k
-                end
-            end
-            for i = 1, changedCount do
-                local stateId = flushScratch[i]
-                flushScratch[i] = nil :: any
-                markDependentsPending(stateId)
-            end
-
-            local totalDeps = depTop
-            for i = 1, totalDeps do
-                local depId = depScratch[i]
-                depScratch[i] = nil :: any
-                if Engine.Pending[depId] and Engine.Computeds[depId] then
-                    Engine._flushComputed(depId)
-                end
-            end
-            depTop = 0
-
-            for stateId, isChanged in pairs(Engine.Changed) do
-                if isChanged then
-                    local val = Engine.Values[stateId]
-                    local bindings = Engine.Bindings[stateId]
-                    if bindings then
-                        for i = 1, #bindings do
-                            local bind = bindings[i]
-                            local inst: any = bind.instance
-                            inst[bind.prop] = val
-                        end
-                    end
-                    Engine.Changed[stateId] = nil
-                end
-            end
-        end
-    end)
+    local ok, err = pcall(runFlushLoop)
 
     isFlushing = false
     if not ok then
