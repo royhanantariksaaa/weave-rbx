@@ -11,9 +11,13 @@
 	@return any
 ]=]
 
+local Engine = require(script.Parent.Parent.Core.Engine)
+
 return function(_Scope, _Signal)
 	return function(_self, fn)
+		Engine.beginBatch()
 		local ok, err = pcall(fn)
+		Engine.endBatch()
 		if not ok then
 			error(err, 2)
 		end

@@ -454,7 +454,21 @@ local flushScratch: { number } = {}
 local depScratch: { number } = {}
 local depTop = 0
 local isFlushing = false
+local batchDepth = 0
 Engine.Cleanups = {} :: { [number]: () -> () }
+
+function Engine.beginBatch()
+    batchDepth += 1
+end
+
+function Engine.endBatch()
+    if batchDepth > 0 then
+        batchDepth -= 1
+    end
+    if batchDepth == 0 and next(Engine.Changed) ~= nil then
+        Engine.flush()
+    end
+end
 
 local function evaluateDependentComputeds(id: number)
     local dependents = Engine.Dependencies[id]
@@ -493,7 +507,7 @@ end
 	Flushes pending computed updates and UI property bindings (re-entrancy safe, 0 allocations).
 ]=]
 function Engine.flush()
-    if isFlushing then
+    if isFlushing or batchDepth > 0 then
         return
     end
     isFlushing = true
