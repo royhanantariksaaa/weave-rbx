@@ -20,71 +20,56 @@ local AnimationState = {}
 AnimationState.__index = AnimationState
 AnimationState._WeaveNodeType = WeaveTypes.NodeType.State
 
-local function wrapComputedAccessor(accessor)
+-- Shared prototype for derived animation states (0 per-state method closures, 0 per-state metatables)
+local WrappedStateProto = {}
+WrappedStateProto.__index = WrappedStateProto
+
+local wrapComputedAccessor: (accessor: any) -> any
+
+function WrappedStateProto:Get()
+	return self._getter()
+end
+
+function WrappedStateProto:Peek()
+	local id = self._id
+	return if id then Engine.peek(id) else self._getter()
+end
+
+function WrappedStateProto:Map(transformer: (any) -> any)
+	return wrapComputedAccessor(Mixins.Map(self._getter, transformer))
+end
+
+function WrappedStateProto:Throttle(seconds: number)
+	return wrapComputedAccessor(Mixins.Throttle(self._getter, seconds))
+end
+
+function WrappedStateProto:Debounce(seconds: number)
+	return wrapComputedAccessor(Mixins.Debounce(self._getter, seconds))
+end
+
+function WrappedStateProto:Destroy()
+	if self._destroyed then
+		return
+	end
+	self._destroyed = true
+	local id = self._id
+	if id then
+		Engine.destroy(id)
+	end
+end
+
+WrappedStateProto.__call = WrappedStateProto.Get
+
+wrapComputedAccessor = function(accessor)
 	local id = Engine.resolveId(accessor)
-	local state = {
+	return setmetatable({
 		_id = id,
+		_getter = accessor,
 		_changed = id and Engine.Signals[id] or nil,
 		_isWeaveState = true,
+		_destroyed = false,
 		Type = "Computed",
-	}
-
-	--[=[
-		Reads the current value.
-		@return any
-	]=]
-	function state:Get()
-		return accessor()
-	end
-
-	--[=[
-		Reads without dependency tracking.
-		@return any
-	]=]
-	function state:Peek()
-		return id and Engine.peek(id) or accessor()
-	end
-
-	--[=[
-		Creates derived mapped state.
-		@param transformer Value passed to this API.
-		@return any
-	]=]
-	function state:Map(transformer: (any) -> any)
-		return wrapComputedAccessor(Mixins.Map(accessor, transformer))
-	end
-
-	--[=[
-		Documents the Throttle API.
-		@param seconds Debounce duration in seconds.
-	]=]
-	function state:Throttle(seconds: number)
-		return wrapComputedAccessor(Mixins.Throttle(accessor, seconds))
-	end
-
-	--[=[
-		Debounces state changes.
-		@param seconds Debounce duration in seconds.
-		@return any
-	]=]
-	function state:Debounce(seconds: number)
-		return wrapComputedAccessor(Mixins.Debounce(accessor, seconds))
-	end
-
-	--[=[
-		Destroys the object and releases resources.
-	]=]
-	function state:Destroy()
-		if id then
-			Engine.destroy(id)
-		end
-	end
-
-	return setmetatable(state, {
-		__call = function()
-			return accessor()
-		end,
-	})
+	}, WrappedStateProto)
 end
 
 --[=[

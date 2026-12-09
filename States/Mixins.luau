@@ -4,66 +4,118 @@
 	@module Mixins
 	@within Weave.States
 
-	State primitive used by Weave reactive data flows.
+	Native-C Throttle / Debounce / Map mixins backed by a contiguous `f64` `timeBuf`
+	(stride 16: `+0 seconds, +8 targetTime`) + `u8` `flagsBuf` (`0x01 DEBOUNCE | 0x02 PENDING | 0x04 DESTROYED`).
+	Zero per-state hash structs and single shared Heartbeat loop.
 ]=]
 
--- Mixins: Shared Throttle / Debounce / Map methods.
--- Adapted for closure accessor API.
-
-local Helpers = require(script.Parent.Parent.Core.Helpers)
+local RunService = game:GetService("RunService")
 local Engine = require(script.Parent.Parent.Core.Engine)
 local Computed = require(script.Parent.Computed)
 
 local Mixins = {}
 
-local timeDelayedPool
-local function ensurePool()
-	if timeDelayedPool then return end
-	timeDelayedPool = Helpers.CreatePool(function(pool)
-		local now = os.clock()
-		for i = pool.count, 1, -1 do
-			local data = pool.list[i]
-			if not data.isPending then
-				pool:RemoveItem(data, "_poolIndex")
-				continue
-			end
-			if now >= data.targetTime then
-				data.setHolder(data.pendingValue)
-				data.isPending = false
-				if not data.isDebounce then
-					data.targetTime = now + data.seconds
-				end
-				pool:RemoveItem(data, "_poolIndex")
-			end
-		end
-	end)
+local FLAG_DEBOUNCE = 0x01
+local FLAG_PENDING = 0x02
+local FLAG_DESTROYED = 0x04
+
+local STRIDE = 16
+local cap = 16
+local timeBuf = buffer.create(cap * STRIDE) -- +0 f64 seconds, +8 f64 targetTime
+local flagsBuf = buffer.create(cap) -- u8 bitmask
+local holderIds: { number } = table.create(cap)
+local pendingVals: { any } = table.create(cap)
+local activeSlots: { number } = table.create(cap) -- dense list of currently pending slot IDs
+local slotToActiveIdx: { number } = table.create(cap) -- 0 = not pending
+local topSlot = 0
+local freeSlotHead = 0
+local freeNext: { number } = table.create(cap)
+local activeCount = 0
+local hbConn: RBXScriptConnection? = nil
+
+local function growIfNeeded(needed: number)
+	if needed <= cap then
+		return
+	end
+	local newCap = cap * 2
+	while newCap < needed do
+		newCap *= 2
+	end
+	local nextTime = buffer.create(newCap * STRIDE)
+	buffer.copy(nextTime, 0, timeBuf, 0, topSlot * STRIDE)
+	timeBuf = nextTime
+	local nextFlags = buffer.create(newCap)
+	buffer.copy(nextFlags, 0, flagsBuf, 0, topSlot)
+	flagsBuf = nextFlags
+	cap = newCap
 end
 
---[=[
-	Handles the Throttle operation for Mixins.
-	@param accessor State accessor.
-	@param seconds Value passed to the Throttle operation.
-]=]
+local function deactivateSlot(slot: number)
+	local aIdx = slotToActiveIdx[slot]
+	if aIdx and aIdx ~= 0 then
+		slotToActiveIdx[slot] = 0
+		if aIdx ~= activeCount then
+			local movedSlot = activeSlots[activeCount]
+			activeSlots[aIdx] = movedSlot
+			slotToActiveIdx[movedSlot] = aIdx
+		end
+		activeSlots[activeCount] = nil :: any
+		activeCount -= 1
+		if activeCount == 0 and hbConn then
+			hbConn:Disconnect()
+			hbConn = nil
+		end
+	end
+end
+
+local function stepDelayed()
+	local now = os.clock()
+	local i = activeCount
+	while i >= 1 do
+		if i > activeCount then
+			i = activeCount
+			if i < 1 then break end
+		end
+		local slot = activeSlots[i]
+		local flags = buffer.readu8(flagsBuf, slot - 1)
+		if not bit32.btest(flags, FLAG_PENDING) or bit32.btest(flags, FLAG_DESTROYED) then
+			deactivateSlot(slot)
+		else
+			local off = (slot - 1) * STRIDE
+			if now >= buffer.readf64(timeBuf, off + 8) then
+				local val = pendingVals[slot]
+				pendingVals[slot] = nil
+				buffer.writeu8(flagsBuf, slot - 1, bit32.band(flags, bit32.bnot(FLAG_PENDING)))
+				if not bit32.btest(flags, FLAG_DEBOUNCE) then
+					buffer.writef64(timeBuf, off + 8, now + buffer.readf64(timeBuf, off))
+				end
+				deactivateSlot(slot)
+				Engine.set(holderIds[slot], val)
+			end
+		end
+		i -= 1
+	end
+end
+
+local function activateSlot(slot: number)
+	if slotToActiveIdx[slot] == 0 then
+		activeCount += 1
+		activeSlots[activeCount] = slot
+		slotToActiveIdx[slot] = activeCount
+		if not hbConn then
+			hbConn = RunService.Heartbeat:Connect(stepDelayed)
+		end
+	end
+end
+
 function Mixins.Throttle(accessor, seconds: number)
 	return Mixins._createDelayed(accessor, seconds, false)
 end
 
---[=[
-	Debounces state changes.
-	@param accessor Value passed to this API.
-	@param seconds Debounce duration in seconds.
-	@return any
-]=]
 function Mixins.Debounce(accessor, seconds: number)
 	return Mixins._createDelayed(accessor, seconds, true)
 end
 
---[=[
-	Creates derived mapped state.
-	@param accessor Value passed to this API.
-	@param transformer Value passed to this API.
-	@return any
-]=]
 function Mixins.Map(accessor, transformer: (any) -> any)
 	return Computed(function()
 		local id = Engine.resolveId(accessor)
@@ -80,69 +132,75 @@ function Mixins.Map(accessor, transformer: (any) -> any)
 	end)
 end
 
---[=[
-	Handles the _createDelayed operation for Mixins.
-	@param accessor State accessor.
-	@param seconds Value passed to the _createDelayed operation.
-	@param isDebounce Value passed to the _createDelayed operation.
-]=]
 function Mixins._createDelayed(accessor, seconds: number, isDebounce: boolean)
-	ensurePool()
 	local sourceId = Engine.resolveId(accessor)
-	local holderGetter, holderSetter = Engine.value(Engine.peek(accessor))
-	local holderId = Engine.resolveId(holderGetter)
+	local holderGetter = Engine.value(Engine.peek(accessor))
+	local holderId = Engine.resolveId(holderGetter) :: number
 
-	local data = {
-		setHolder = holderSetter,
-		seconds = seconds,
-		targetTime = 0,
-		pendingValue = nil,
-		isDebounce = isDebounce,
-		isPending = false,
-		destroyed = false,
-	}
+	local slot: number
+	if freeSlotHead ~= 0 then
+		slot = freeSlotHead
+		freeSlotHead = freeNext[slot] or 0
+	else
+		topSlot += 1
+		slot = topSlot
+		growIfNeeded(slot)
+	end
+
+	local off = (slot - 1) * STRIDE
+	buffer.writef64(timeBuf, off, seconds)
+	buffer.writef64(timeBuf, off + 8, 0)
+	buffer.writeu8(flagsBuf, slot - 1, if isDebounce then FLAG_DEBOUNCE else 0)
+	holderIds[slot] = holderId
+	pendingVals[slot] = nil
+	slotToActiveIdx[slot] = 0
 
 	local sourceSignal = Engine.Signals[sourceId]
 	local conn = nil
 	if sourceSignal then
 		conn = sourceSignal:Connect(function(val)
-			if data.destroyed then
+			local flags = buffer.readu8(flagsBuf, slot - 1)
+			if bit32.btest(flags, FLAG_DESTROYED) then
 				return
 			end
 			local now = os.clock()
-			data.pendingValue = val
+			local sOff = (slot - 1) * STRIDE
 			if isDebounce then
-				data.targetTime = now + seconds
-				if not data.isPending then
-					data.isPending = true
-					data._poolIndex = timeDelayedPool:Add(data)
+				pendingVals[slot] = val
+				buffer.writef64(timeBuf, sOff + 8, now + seconds)
+				if not bit32.btest(flags, FLAG_PENDING) then
+					buffer.writeu8(flagsBuf, slot - 1, bit32.bor(flags, FLAG_PENDING))
+					activateSlot(slot)
 				end
 			else
-				if now >= data.targetTime then
-					holderSetter(val)
-					data.targetTime = now + seconds
-					data.isPending = false
-				elseif not data.isPending then
-					data.isPending = true
-					data._poolIndex = timeDelayedPool:Add(data)
+				if now >= buffer.readf64(timeBuf, sOff + 8) then
+					buffer.writef64(timeBuf, sOff + 8, now + seconds)
+					if bit32.btest(flags, FLAG_PENDING) then
+						buffer.writeu8(flagsBuf, slot - 1, bit32.band(flags, bit32.bnot(FLAG_PENDING)))
+						deactivateSlot(slot)
+					end
+					Engine.set(holderId, val)
+				else
+					pendingVals[slot] = val
+					if not bit32.btest(flags, FLAG_PENDING) then
+						buffer.writeu8(flagsBuf, slot - 1, bit32.bor(flags, FLAG_PENDING))
+						activateSlot(slot)
+					end
 				end
 			end
 		end)
 	end
 
-	if holderId then
-		Engine.Cleanups[holderId] = function()
-			data.destroyed = true
-			if conn then
-				conn:Disconnect()
-				conn = nil
-			end
-			if data.isPending and data._poolIndex then
-				timeDelayedPool:RemoveItem(data, "_poolIndex")
-				data.isPending = false
-				data._poolIndex = nil
-			end
+	Engine.Cleanups[holderId] = function()
+		buffer.writeu8(flagsBuf, slot - 1, FLAG_DESTROYED)
+		pendingVals[slot] = nil
+		deactivateSlot(slot)
+		if conn then
+			conn:Disconnect()
+			conn = nil
 		end
+		freeNext[slot] = freeSlotHead
+		freeSlotHead = slot
 	end
 
 	return holderGetter
